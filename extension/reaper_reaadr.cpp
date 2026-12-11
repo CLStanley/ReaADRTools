@@ -53,6 +53,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -562,6 +563,24 @@ constexpr int kManagerList = 1001;
 constexpr int kManagerRefresh = 1002;
 constexpr int kManagerSelect = 1003;
 constexpr int kManagerStatus = 1004;
+constexpr int kManagerSearch = 1005;
+constexpr int kManagerStatusFilter = 1006;
+constexpr int kManagerCharacterFilter = 1007;
+
+std::string manager_search_text(int control)
+{
+  char buffer[512] = {};
+  GetWindowTextA(GetDlgItem(g_cue_manager_window, control), buffer, sizeof(buffer));
+  std::string value(buffer);
+  for (char& ch : value) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+  return value;
+}
+
+bool manager_matches(std::string value, const std::string& query)
+{
+  for (char& ch : value) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+  return query.empty() || value.find(query) != std::string::npos;
+}
 
 void refresh_native_manager_window()
 {
@@ -586,6 +605,9 @@ void refresh_native_manager_window()
   }
   reaadr::core::CueSelectionRepository selections(state);
   const auto selection = selections.load();
+  const auto query = manager_search_text(kManagerSearch);
+  const auto status = manager_search_text(kManagerStatusFilter);
+  const auto character = manager_search_text(kManagerCharacterFilter);
   for (const auto& entry : catalog.cues) {
     const auto field = [&entry](const char* key) {
       const auto it = entry.cue.find(key);
@@ -593,6 +615,9 @@ void refresh_native_manager_window()
     };
     const std::string label = entry.cue_id + " | " + field("character") +
       " | " + field("status") + " | " + field("line");
+    if (!manager_matches(label + " " + field("notes"), query) ||
+        !manager_matches(field("status"), status) ||
+        !manager_matches(field("character"), character)) continue;
     const LRESULT index = SendMessageA(g_cue_manager_list, LB_ADDSTRING, 0,
       reinterpret_cast<LPARAM>(label.c_str()));
     if (index < 0) continue;
@@ -600,7 +625,9 @@ void refresh_native_manager_window()
     if (selection && entry.cue_key == selection.state.manager_selected_cue_key)
       SendMessageA(g_cue_manager_list, LB_SETCURSEL, index, 0);
   }
-  SetWindowTextA(g_cue_manager_window, "ReaADR Cue Manager");
+  const std::string title = "ReaADR Cue Manager - " + std::to_string(g_cue_manager_keys.size()) +
+    " / " + std::to_string(catalog.cues.size()) + " cues";
+  SetWindowTextA(g_cue_manager_window, title.c_str());
 }
 
 bool select_native_manager_row()
@@ -641,6 +668,12 @@ LRESULT CALLBACK native_manager_window_proc(HWND window, UINT message, WPARAM wp
   switch (message) {
     case WM_CREATE:
       g_cue_manager_window = window;
+      CreateWindowExA(0, "STATIC", "Search", WS_CHILD | WS_VISIBLE, 8, 8, 100, 18, window, nullptr, g_instance, nullptr);
+      CreateWindowExA(0, "STATIC", "Character", WS_CHILD | WS_VISIBLE, 248, 8, 100, 18, window, nullptr, g_instance, nullptr);
+      CreateWindowExA(0, "STATIC", "Status", WS_CHILD | WS_VISIBLE, 428, 8, 100, 18, window, nullptr, g_instance, nullptr);
+      CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL, 8, 28, 232, 24, window, reinterpret_cast<HMENU>(kManagerSearch), g_instance, nullptr);
+      CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL, 248, 28, 172, 24, window, reinterpret_cast<HMENU>(kManagerCharacterFilter), g_instance, nullptr);
+      CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL, 428, 28, 172, 24, window, reinterpret_cast<HMENU>(kManagerStatusFilter), g_instance, nullptr);
       g_cue_manager_list = CreateWindowExA(WS_EX_CLIENTEDGE, "LISTBOX", "",
         WS_CHILD | WS_VISIBLE | WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT,
         8, 8, 600, 300, window, reinterpret_cast<HMENU>(kManagerList), g_instance, nullptr);
@@ -655,15 +688,18 @@ LRESULT CALLBACK native_manager_window_proc(HWND window, UINT message, WPARAM wp
       RECT area = {};
       GetClientRect(window, &area);
       const int width = (std::max)(0L, area.right - 16);
-      const int height = (std::max)(0L, area.bottom - 52);
-      MoveWindow(g_cue_manager_list, 8, 8, width, height, TRUE);
-      MoveWindow(GetDlgItem(window, kManagerRefresh), 8, height + 16, 100, 28, TRUE);
-      MoveWindow(GetDlgItem(window, kManagerSelect), 116, height + 16, 100, 28, TRUE);
-      MoveWindow(GetDlgItem(window, kManagerStatus), 224, height + 16, 100, 28, TRUE);
+      const int height = (std::max)(0L, area.bottom - 104);
+      MoveWindow(g_cue_manager_list, 8, 60, width, height, TRUE);
+      MoveWindow(GetDlgItem(window, kManagerRefresh), 8, height + 68, 100, 28, TRUE);
+      MoveWindow(GetDlgItem(window, kManagerSelect), 116, height + 68, 100, 28, TRUE);
+      MoveWindow(GetDlgItem(window, kManagerStatus), 224, height + 68, 100, 28, TRUE);
       return 0;
     }
     case WM_COMMAND:
-      if (LOWORD(wp) == kManagerRefresh) refresh_native_manager_window();
+      if (LOWORD(wp) == kManagerRefresh ||
+          (HIWORD(wp) == EN_CHANGE && (LOWORD(wp) == kManagerSearch ||
+           LOWORD(wp) == kManagerStatusFilter || LOWORD(wp) == kManagerCharacterFilter)))
+        refresh_native_manager_window();
       else if (LOWORD(wp) == kManagerSelect ||
                (LOWORD(wp) == kManagerList && HIWORD(wp) == LBN_DBLCLK)) {
         select_native_manager_row();
