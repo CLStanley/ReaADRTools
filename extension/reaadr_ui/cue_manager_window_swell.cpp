@@ -6,6 +6,7 @@
 // shell owns the host-loop modeless window lifecycle.
 #define show_cue_manager show_cue_manager_swell_legacy
 #include "cue_manager_window.cpp"
+#include "cue_manager_window_layout.hpp"
 #undef show_cue_manager
 
 #include "reaadr_reaper/window_docking.hpp"
@@ -16,10 +17,9 @@
 namespace reaadr::ui {
 namespace {
 
-constexpr const char* kSwellDockIdentifier = "reaadr.cue_manager";
-constexpr const char* kSwellWindowTitle = "ReaADR Tools - Cue Manager";
 constexpr int kSwellMinWidth = 760;
 constexpr int kSwellMinHeight = 560;
+CueManagerWindowLayout g_layout(kSwellMinWidth, kSwellMinHeight);
 constexpr UINT_PTR kRevisionTimer = 1;
 constexpr UINT kRevisionPollMs = 250;
 
@@ -118,7 +118,7 @@ void layout_swell_manager(HWND hwnd)
   const int height = static_cast<int>(client.bottom - client.top);
   constexpr int margin = 16;
   constexpr int list_top = 138;
-  const int content_width = std::max(120, width - margin * 2);
+  const int content_width = std::max(1, width - margin * 2);
 
   // Keep all seven native Manager tabs reachable when REAPER gives a narrow
   // docker. The legacy resource assumed 1180px and pushed Help off-screen.
@@ -161,6 +161,9 @@ void layout_swell_manager(HWND hwnd)
   move_swell_control(hwnd, kCueCharacterFilter, margin, 96, 118, 24);
   move_swell_control(hwnd, kCueRecord, margin + 124, 96, 140, 24);
   move_swell_control(hwnd, kCueInfo, margin + 270, 96, 90, 24);
+  const bool compact = width < 475;
+  move_swell_control(hwnd, kDockButton, compact ? 4 : margin + 366,
+                     compact ? 70 : 96, compact ? std::clamp(width - 8, 1, 82) : 82, 24);
 
   const int action_y = std::max(518, height - 40);
   const int dialogue_y = action_y - 26;
@@ -201,43 +204,33 @@ void layout_swell_manager(HWND hwnd)
   move_swell_control(hwnd, kPrevious, previous_x, action_y - 2, 90, 24);
   move_swell_control(hwnd, kNext, next_x, action_y - 2, 90, 24);
   move_swell_control(hwnd, IDCANCEL, close_x, action_y - 2, 90, 24);
+  if (compact) {
+    // REAPER can initially open a right docker only a few dozen pixels wide.
+    // Keep the dock toggle, table scrollbar, and footer reachable at that size.
+    const int footer_width = std::clamp(width - 8, 1, 90);
+    const int footer_top = std::max(list_top + 50, height - 76);
+    move_swell_control(hwnd, kRows, 4, list_top, std::max(1, width - 8),
+                       std::max(1, footer_top - list_top - 4));
+    move_swell_control(hwnd, kPrevious, 4, footer_top, footer_width, 22);
+    move_swell_control(hwnd, kNext, 4, footer_top + 24, footer_width, 22);
+    move_swell_control(hwnd, IDCANCEL, 4, footer_top + 48, footer_width, 22);
+    // The inline editor remains available in the table. Keep the separate
+    // form out of the footer until the user widens the docker.
+    for (const int id : {kDetails, kEditCueId, kEditCharacter, kEditDialogue, kEditNotes,
+                         kEditType, kEditStatus, kEditStart, kEditEnd, kApplyEdit})
+      move_swell_control(hwnd, id, width, height, 1, 1);
+    for (const char* label : {"Cue ID", "Dialogue", "Notes", "Type", "Start", "End"})
+      move_swell_label(hwnd, label, width, height, 1, 1);
+    move_swell_label(hwnd, "Character", width, height, 1, 1);
+    move_swell_label(hwnd, "Status", width, height, 1, 1);
+  }
   sync_swell_tab_labels(hwnd);
 }
 
-void restore_swell_layout(HWND hwnd)
+void update_dock_button(HWND hwnd)
 {
-  if (!g_controller || !hwnd) return;
-  const auto layout = g_controller->load_window_layout();
-  const int width = std::max(kSwellMinWidth, layout.width);
-  const int height = std::max(kSwellMinHeight, layout.height);
-
-  RECT rect{};
-  GetWindowRect(hwnd, &rect);
-  const int x = layout.has_position ? layout.x : static_cast<int>(rect.left);
-  const int y = layout.has_position ? layout.y : static_cast<int>(rect.top);
-  SetWindowPos(hwnd, nullptr, x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
-
-  if (layout.dock >= 0)
-    reaper::add_window_to_docker(hwnd, kSwellWindowTitle, kSwellDockIdentifier, layout.dock);
-  layout_swell_manager(hwnd);
-}
-
-void save_swell_layout(HWND hwnd)
-{
-  if (!g_controller || !hwnd) return;
-  core::WindowLayout layout = g_controller->load_window_layout();
-  const auto dock = reaper::inspect_window_dock_state(hwnd);
-  layout.dock = dock.dock_index;
-
-  RECT rect{};
-  if (GetWindowRect(hwnd, &rect)) {
-    layout.x = static_cast<int>(rect.left);
-    layout.y = static_cast<int>(rect.top);
-    layout.width = std::max(kSwellMinWidth, static_cast<int>(rect.right - rect.left));
-    layout.height = std::max(kSwellMinHeight, static_cast<int>(rect.bottom - rect.top));
-    layout.has_position = true;
-  }
-  g_controller->save_window_layout(layout);
+  SetDlgItemText(hwnd, kDockButton,
+                 reaper::inspect_window_dock_state(hwnd).docked() ? "Undock" : "Dock");
 }
 
 void refresh_external_revision(HWND hwnd)
@@ -257,7 +250,7 @@ void close_swell_manager(HWND hwnd)
 {
   if (!hwnd) return;
   KillTimer(hwnd, kRevisionTimer);
-  save_swell_layout(hwnd);
+  if (g_controller) g_layout.save(hwnd, *g_controller);
   g_inline_editor.cancel();
   g_hover.dismiss(GetDlgItem(hwnd, kHoverPopup));
   const auto dock = reaper::inspect_window_dock_state(hwnd);
@@ -273,6 +266,8 @@ INT_PTR modeless_cue_manager_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM
   }
 
   if (message == WM_TIMER && static_cast<UINT_PTR>(wparam) == kRevisionTimer) {
+    g_layout.capture_floating(hwnd);
+    update_dock_button(hwnd);
     refresh_external_revision(hwnd);
     if (g_controller) {
       g_hover.update(hwnd, GetDlgItem(hwnd, kRows), GetDlgItem(hwnd, kHoverPopup),
@@ -301,6 +296,14 @@ INT_PTR modeless_cue_manager_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM
       refresh_rows(hwnd);
     else if (g_controller && !g_controller->view().error.empty())
       MessageBox(hwnd, g_controller->view().error.c_str(), "ReaADR Cue Manager", 0);
+    return 1;
+  }
+
+  if (message == WM_COMMAND && LOWORD(wparam) == kDockButton) {
+    if (!g_layout.toggle(hwnd))
+      MessageBox(hwnd, "REAPER could not change the Cue Manager's dock state.", "ReaADR Cue Manager", 0);
+    update_dock_button(hwnd);
+    layout_swell_manager(hwnd);
     return 1;
   }
 
@@ -369,11 +372,12 @@ bool show_cue_manager(CueManagerController& controller, double frame_rate)
     return false;
   }
 
-  restore_swell_layout(window);
+  g_layout.open(window, controller);
+  layout_swell_manager(window);
   SetTimer(window, kRevisionTimer, kRevisionPollMs, nullptr);
   ShowWindow(window, SW_SHOW);
-  if (reaper::inspect_window_dock_state(window).docked())
-    reaper::activate_docked_window(window);
+  if (controller.view().preferences.cue_manager_auto_dock) g_layout.dock(window);
+  update_dock_button(window);
   UpdateWindow(window);
   return true;
 }

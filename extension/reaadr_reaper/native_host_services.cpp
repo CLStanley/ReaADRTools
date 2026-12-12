@@ -13,6 +13,7 @@
 #define REAPERAPI_WANT_DeleteProjectMarker
 #define REAPERAPI_WANT_DeleteTrackMediaItem
 #define REAPERAPI_WANT_DestroyAudioAccessor
+#define REAPERAPI_WANT_DockGetPosition
 #define REAPERAPI_WANT_DockIsChildOfDock
 #define REAPERAPI_WANT_DockWindowActivate
 #define REAPERAPI_WANT_DockWindowAdd
@@ -75,6 +76,7 @@
 
 #include "native_host_services.hpp"
 #include "window_docking.hpp"
+#include "reaadr_core/window_layout.hpp"
 
 #include <array>
 #include <cmath>
@@ -368,6 +370,63 @@ bool add_window_to_docker(HWND hwnd, const std::string& title,
   if (DockWindowRefreshForHWND) DockWindowRefreshForHWND(hwnd);
   if (DockWindowActivate) DockWindowActivate(hwnd);
   return true;
+}
+
+namespace {
+
+BOOL CALLBACK mark_occupied_docker(HWND hwnd, LPARAM context)
+{
+  auto& slots = *reinterpret_cast<std::array<core::DockerSlot, 16>*>(context);
+  const int index = DockIsChildOfDock(hwnd, nullptr);
+  if (index >= 0 && static_cast<std::size_t>(index) < slots.size())
+    slots[index].occupied = true;
+  return TRUE;
+}
+
+BOOL CALLBACK inspect_docker_windows(HWND hwnd, LPARAM context)
+{
+#ifdef _WIN32
+  DWORD process = 0;
+  GetWindowThreadProcessId(hwnd, &process);
+  if (process != GetCurrentProcessId()) return TRUE;
+#endif
+  mark_occupied_docker(hwnd, context);
+  EnumChildWindows(hwnd, mark_occupied_docker, context);
+  return TRUE;
+}
+
+} // namespace
+
+bool dock_window_on_right(HWND hwnd, const std::string& title, const std::string& identifier)
+{
+  if (!hwnd || !DockGetPosition || !DockIsChildOfDock || !DockWindowRemove) return false;
+  std::array<core::DockerSlot, 16> slots{};
+  for (std::size_t i = 0; i < slots.size(); ++i)
+    slots[i].position = DockGetPosition(static_cast<int>(i));
+#ifndef _WIN32
+  if (!EnumWindows || !EnumChildWindows) return false;
+#endif
+  if (!EnumWindows(inspect_docker_windows, reinterpret_cast<LPARAM>(&slots)))
+    return false;
+
+  const auto target = core::choose_right_docker(slots);
+  if (target.index < 0 || (target.needs_positioning && !Main_OnCommand)) return false;
+  if (!add_window_to_docker(hwnd, title, identifier, target.index)) return false;
+  if (inspect_window_dock_state(hwnd).dock_index == target.index) {
+    if (target.needs_positioning) {
+      // This action acts on the focused docker. Only invoke it after checking
+      // the host placed our window in the empty slot we selected.
+      SetFocus(hwnd);
+      const HWND focus = GetFocus();
+      if (focus && (focus == hwnd || IsChild(hwnd, focus)))
+        Main_OnCommand(41601, 0); // Docker: Show in right of main window.
+    }
+    if (inspect_window_dock_state(hwnd).dock_index == target.index &&
+        DockGetPosition(target.index) == 3)
+      return true;
+  }
+  if (inspect_window_dock_state(hwnd).docked()) remove_window_from_docker(hwnd);
+  return false;
 }
 
 bool remove_window_from_docker(HWND hwnd)

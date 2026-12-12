@@ -3068,6 +3068,29 @@ void test_manager_navigation()
         "native Manager persists project window geometry");
 }
 
+void test_cue_manager_docker_selection()
+{
+  std::array<reaadr::core::DockerSlot, 16> slots;
+  slots.fill({0, true});
+  slots[1] = {0, false};
+  slots[2] = {-1, false};
+  slots[8] = {3, true};
+  auto target = reaadr::core::choose_right_docker(slots);
+  check(target.index == 8 && !target.needs_positioning,
+        "Cue Manager reuses an existing right docker without repositioning it");
+  slots[8].position = 1;
+  target = reaadr::core::choose_right_docker(slots);
+  check(target.index == 2 && target.needs_positioning,
+        "Cue Manager prefers an unused slot when no right docker exists");
+  slots[2] = {0, true};
+  target = reaadr::core::choose_right_docker(slots);
+  check(target.index == 1 && target.needs_positioning,
+        "Cue Manager can reposition a configured slot with no tabs");
+  slots[1].occupied = true;
+  check(reaadr::core::choose_right_docker(slots).index == -1,
+        "Cue Manager cannot reposition an occupied docker");
+}
+
 void test_cue_manager_ui_contract()
 {
   const auto& columns = reaadr::core::cue_manager_columns();
@@ -4323,6 +4346,7 @@ int main()
   test_manager_preferences();
   test_manager_view_model();
   test_manager_navigation();
+  test_cue_manager_docker_selection();
   test_cue_manager_ui_contract();
   test_overlay_application_service();
   test_cue_cleanup_plan();

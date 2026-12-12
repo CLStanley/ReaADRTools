@@ -21,6 +21,7 @@
 #define REAPERAPI_WANT_CreateTakeAudioAccessor
 #define REAPERAPI_WANT_DeleteProjectMarker
 #define REAPERAPI_WANT_DeleteTrack
+#define REAPERAPI_WANT_DockGetPosition
 #define REAPERAPI_WANT_DeleteTrackMediaItem
 #define REAPERAPI_WANT_DestroyAudioAccessor
 #define REAPERAPI_WANT_GetActiveTake

@@ -83,7 +83,7 @@ constexpr int kReportsSummary = 48049, kReportsExport = 48050;
 constexpr int kReportsTiming = 48103;
 constexpr int kReportsMetadata = 48104;
 constexpr int kCueRefresh = 48105, kCueSync = 48106, kCueRecord = 48143, kCueInfo = 48144;
-constexpr int kInlineEdit = 48147, kCueCharacterFilter = 48146, kHoverPopup = 48148;
+constexpr int kInlineEdit = 48147, kCueCharacterFilter = 48146, kHoverPopup = 48148, kDockButton = 48149;
 CueManagerHover g_hover;
 CueManagerInlineEditor g_inline_editor;
 CueManagerController* g_controller = nullptr;
@@ -91,8 +91,6 @@ CueManagerController* g_controller = nullptr;
 bool g_refreshing_rows = false;
 double g_frame_rate = 24.0;
 HWND g_window = nullptr;
-constexpr const char* kDockIdentifier = "reaadr.cue_manager";
-constexpr const char* kWindowTitle = "ReaADR Tools - Cue Manager";
 
 std::string display_timecode(const std::string& value)
 {
@@ -388,18 +386,6 @@ INT_PTR cue_manager_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
 {
   if (message == WM_INITDIALOG) {
     g_window = hwnd;
-    if (g_controller) {
-      const auto layout = g_controller->load_window_layout();
-      RECT current{};
-      if (GetWindowRect(hwnd, &current)) {
-        SetWindowPos(hwnd, nullptr, layout.has_position ? layout.x : current.left,
-                     layout.has_position ? layout.y : current.top,
-                     (std::max)(800, layout.width), (std::max)(600, layout.height),
-                     SWP_NOZORDER | SWP_NOACTIVATE);
-      }
-      if (layout.dock >= 0)
-        reaper::add_window_to_docker(hwnd, kWindowTitle, kDockIdentifier, layout.dock);
-    }
     const HWND table = GetDlgItem(hwnd, kRows);
     ShowWindow(GetDlgItem(hwnd, kInlineEdit), SW_HIDE);
     ShowWindow(GetDlgItem(hwnd, kHoverPopup), SW_HIDE);
@@ -1004,6 +990,7 @@ BEGIN
   EDITTEXT kJumpCueId, 918, 40, 130, 20, ES_AUTOHSCROLL
   PUSHBUTTON "Go", kJump, 1054, 40, 50, 20
   PUSHBUTTON "New Cue", kNewCue, 16, 70, 82, 20
+  PUSHBUTTON "Dock", kDockButton, 390, 96, 82, 24
   PUSHBUTTON "Character Filter", kCueCharacterFilter, 16, 96, 118, 24
   PUSHBUTTON "Record Current Cue", kCueRecord, 884, 70, 140, 24
   PUSHBUTTON "Cue Info", kCueInfo, 1030, 70, 90, 24

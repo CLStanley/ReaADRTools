@@ -104,6 +104,12 @@ tooltips. Clipped dialogue and notes open a wrapped, read-only preview with
 scrolling for longer text. Editable cells and cue actions expose delayed
 tooltips. Neither interaction changes cue selection or saves the session.
 
+The Cue Manager has an explicit Dock/Undock control. It reuses a right-side
+docker or selects an unoccupied slot before moving it to the right. Auto-dock
+controls the launch mode independently of remembered geometry. The floating
+rectangle is retained while docked, and very narrow dockers keep the table
+and footer accessible while leaving the separate edit form for wider layouts.
+
 ## Persistent Cue Manager host-action extraction
 
 Persistent Cue Manager and Import Action List orchestration now lives in

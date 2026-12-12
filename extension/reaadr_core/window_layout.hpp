@@ -2,6 +2,7 @@
 
 #include "model_repository.hpp"
 
+#include <array>
 #include <cstdlib>
 #include <string>
 #include <utility>
@@ -24,6 +25,34 @@ struct WindowLayoutLoadResult {
 
   explicit operator bool() const { return error.empty(); }
 };
+
+struct DockerSlot {
+  int position = -1;
+  bool occupied = false;
+};
+
+struct RightDockerTarget {
+  int index = -1;
+  bool needs_positioning = false;
+};
+
+// REAPER reports configured positions even for empty dockers. Prefer an
+// existing right docker and only reposition a slot with no hosted windows.
+inline RightDockerTarget choose_right_docker(const std::array<DockerSlot, 16>& slots)
+{
+  int empty = -1;
+  int unused = -1;
+  for (std::size_t i = 0; i < slots.size(); ++i) {
+    const auto& slot = slots[i];
+    if (slot.position == 3) return {static_cast<int>(i), false};
+    if (!slot.occupied) {
+      if (empty < 0) empty = static_cast<int>(i);
+      if (unused < 0 && slot.position == -1) unused = static_cast<int>(i);
+    }
+  }
+  const int target = unused >= 0 ? unused : empty;
+  return {target, target >= 0};
+}
 
 class WindowLayoutRepository {
 public:

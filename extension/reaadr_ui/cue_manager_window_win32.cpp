@@ -9,6 +9,7 @@
 #include "cue_manager_window.hpp"
 #include "cue_manager_inline_editor.hpp"
 #include "cue_manager_hover.hpp"
+#include "cue_manager_window_layout.hpp"
 #include "cue_manager_ui_contract.hpp"
 #include "cue_manager_lifecycle.hpp"
 #include "win32_utf8.hpp"
@@ -28,8 +29,6 @@ namespace reaadr::ui {
 namespace {
 
 constexpr const wchar_t* kWindowClass = L"ReaADRCueManagerWindow";
-constexpr const char* kDockIdentifier = "reaadr.cue_manager";
-constexpr const char* kWindowTitle = "ReaADR Tools - Cue Manager";
 constexpr const wchar_t* kWindowTitleW = L"ReaADR Tools - Cue Manager";
 constexpr int kMinWindowWidth = 1094;
 constexpr int kMinWindowHeight = 750;
@@ -85,7 +84,8 @@ constexpr int kClearCharacterCues = 48345;
 
 void edit_overlay_settings(HWND hwnd);
 
-constexpr int kInlineEdit = 48346, kHoverPopup = 48347;
+constexpr int kInlineEdit = 48346, kHoverPopup = 48347, kDockButton = 48348;
+CueManagerWindowLayout g_layout(kMinWindowWidth, kMinWindowHeight);
 CueManagerHover g_hover;
 CueManagerInlineEditor g_inline_editor;
 CueManagerController* g_controller = nullptr;
@@ -122,6 +122,9 @@ void layout_window_controls(HWND hwnd)
   const int identity_y = dialogue_y - 32;
   const int details_y = identity_y - 30;
   const int list_height = (std::max)(80, details_y - 8 - list_top);
+  const bool compact = width < 475;
+  move_control(hwnd, kDockButton, compact ? 4 : (std::max)(margin, width - 100),
+               8, compact ? std::clamp(width - 8, 1, 84) : 84, 26);
   move_control(hwnd, kRows, margin, list_top, content_width, list_height);
   move_control(hwnd, kDetails, margin, details_y, content_width, 24);
   move_control(hwnd, kLabelCueId, 16, identity_y + 4, 52, 18); move_control(hwnd, kEditCueId, 70, identity_y, 118, 24);
@@ -141,6 +144,20 @@ void layout_window_controls(HWND hwnd)
   const int next_x = close_x - 104 - 74;
   const int previous_x = next_x - 6 - 84;
   move_control(hwnd, kPrevious, previous_x, action_y, 84, 28); move_control(hwnd, kNext, next_x, action_y, 74, 28); move_control(hwnd, kClose, close_x, action_y, 80, 28);
+  if (compact) {
+    const int footer_width = std::clamp(width - 8, 1, 90);
+    const int footer_top = (std::max)(list_top + 50, height - 76);
+    move_control(hwnd, kRows, 4, list_top, (std::max)(1, width - 8),
+                 (std::max)(1, footer_top - list_top - 4));
+    move_control(hwnd, kPrevious, 4, footer_top, footer_width, 22);
+    move_control(hwnd, kNext, 4, footer_top + 24, footer_width, 22);
+    move_control(hwnd, kClose, 4, footer_top + 48, footer_width, 22);
+    for (const int id : {kDetails, kLabelCueId, kEditCueId, kLabelCharacter, kEditCharacter,
+                         kLabelDialogue, kEditDialogue, kLabelNotes, kEditNotes, kLabelType,
+                         kEditType, kLabelStatus, kEditStatus, kLabelStart, kEditStart,
+                         kLabelEnd, kEditEnd, kApplyEdit})
+      move_control(hwnd, id, width, height, 1, 1);
+  }
 }
 
 std::string display_timecode(const std::string& value)
@@ -149,38 +166,16 @@ std::string display_timecode(const std::string& value)
   return parsed ? core::format_timecode(*parsed.seconds, g_frame_rate) : value;
 }
 
-void restore_window_layout(HWND hwnd)
+void update_dock_button(HWND hwnd)
 {
-  if (!g_controller) return;
-  const auto layout = g_controller->load_window_layout();
-  const int width = (std::max)(kMinWindowWidth, layout.width);
-  const int height = (std::max)(kMinWindowHeight, layout.height);
-  UINT flags = SWP_NOZORDER | SWP_NOACTIVATE;
-  int x = 0, y = 0;
-  if (layout.has_position) { x = layout.x; y = layout.y; }
-  else { RECT current{}; if (GetWindowRect(hwnd, &current)) { x = static_cast<int>(current.left); y = static_cast<int>(current.top); } else flags |= SWP_NOMOVE; }
-  SetWindowPos(hwnd, nullptr, x, y, width, height, flags);
-  if (layout.dock >= 0) reaper::add_window_to_docker(hwnd, kWindowTitle, kDockIdentifier, layout.dock);
-}
-
-void save_window_layout(HWND hwnd)
-{
-  if (!g_controller || !hwnd) return;
-  core::WindowLayout layout = g_controller->load_window_layout();
-  const auto dock = reaper::inspect_window_dock_state(hwnd);
-  layout.dock = dock.dock_index;
-  RECT rect{};
-  if (GetWindowRect(hwnd, &rect)) {
-    layout.x = static_cast<int>(rect.left); layout.y = static_cast<int>(rect.top);
-    layout.width = (std::max)(kMinWindowWidth, static_cast<int>(rect.right - rect.left));
-    layout.height = (std::max)(kMinWindowHeight, static_cast<int>(rect.bottom - rect.top)); layout.has_position = true;
-  }
-  g_controller->save_window_layout(layout);
+  SetDlgItemTextW(hwnd, kDockButton,
+                  reaper::inspect_window_dock_state(hwnd).docked() ? L"Undock" : L"Dock");
 }
 
 void close_manager_window(HWND hwnd)
 {
-  KillTimer(hwnd, kRevisionTimer); save_window_layout(hwnd);
+  KillTimer(hwnd, kRevisionTimer);
+  if (g_controller) g_layout.save(hwnd, *g_controller);
   g_inline_editor.cancel();
   g_hover.dismiss(control(hwnd, kHoverPopup));
   const auto dock = reaper::inspect_window_dock_state(hwnd); if (dock.docked()) reaper::remove_window_from_docker(hwnd);
@@ -729,6 +724,7 @@ void show_help(HWND hwnd)
 void create_window_controls(HWND hwnd)
 {
   create_child(hwnd, L"STATIC", L"ReaADR Cue Manager", 0, 16, 12, 210, 20, -1);
+  create_child(hwnd, L"BUTTON", L"Dock", BS_PUSHBUTTON | WS_TABSTOP, 0, 0, 84, 26, kDockButton);
   create_child(hwnd, L"BUTTON", L"Cues", BS_PUSHBUTTON | WS_TABSTOP, 240, 8, 72, 26, kModuleCues); create_child(hwnd, L"BUTTON", L"Import", BS_PUSHBUTTON | WS_TABSTOP, 318, 8, 72, 26, kModuleImport);
   create_child(hwnd, L"BUTTON", L"Session", BS_PUSHBUTTON | WS_TABSTOP, 396, 8, 76, 26, kModuleSession); create_child(hwnd, L"BUTTON", L"Reports", BS_PUSHBUTTON | WS_TABSTOP, 478, 8, 76, 26, kModuleReports);
   create_child(hwnd, L"BUTTON", L"Overlay", BS_PUSHBUTTON | WS_TABSTOP, 560, 8, 76, 26, kModuleOverlay); create_child(hwnd, L"BUTTON", L"Preferences", BS_PUSHBUTTON | WS_TABSTOP, 642, 8, 96, 26, kModulePreferences); create_child(hwnd, L"BUTTON", L"Help", BS_PUSHBUTTON | WS_TABSTOP, 744, 8, 68, 26, kModuleHelp);
@@ -847,6 +843,8 @@ LRESULT CALLBACK cue_manager_wnd_proc(HWND hwnd, UINT message, WPARAM wparam, LP
     case WM_GETMINMAXINFO: { auto* info = reinterpret_cast<MINMAXINFO*>(lparam); if (info) { info->ptMinTrackSize.x = kMinWindowWidth; info->ptMinTrackSize.y = kMinWindowHeight; } return 0; }
     case WM_TIMER:
       if (wparam == kRevisionTimer) {
+        g_layout.capture_floating(hwnd);
+        update_dock_button(hwnd);
         poll_external_changes(hwnd);
         if (g_controller) {
           g_hover.update(hwnd, control(hwnd, kRows), control(hwnd, kHoverPopup),
@@ -900,6 +898,14 @@ LRESULT CALLBACK cue_manager_wnd_proc(HWND hwnd, UINT message, WPARAM wparam, LP
         PostMessage(hwnd, CueManagerInlineEditor::kCommitMessage, 1, 0);
         return 0;
       }
+      if (command == kDockButton) {
+        if (!g_layout.toggle(hwnd))
+          win32::message_box_utf8(hwnd, "REAPER could not change the Cue Manager's dock state.",
+                                  "ReaADR Cue Manager", MB_OK | MB_ICONERROR);
+        update_dock_button(hwnd);
+        layout_window_controls(hwnd);
+        return 0;
+      }
       if (command == kModuleCues) { reload_and_refresh(hwnd); return 0; }
       if (command == kModuleImport) { show_import_tools(hwnd); return 0; }
       if (command == kModuleSession) { show_session_tools(hwnd); return 0; } if (command == kModuleReports) { show_reports_tools(hwnd); return 0; } if (command == kModuleOverlay) { show_overlay_tools(hwnd); return 0; }
@@ -942,7 +948,12 @@ bool show_cue_manager(CueManagerController& controller, double frame_rate)
   HWND window = CreateWindowExW(0, kWindowClass, kWindowTitleW, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_THICKFRAME, CW_USEDEFAULT, CW_USEDEFAULT, kMinWindowWidth, kMinWindowHeight, owner, nullptr, instance, nullptr);
   if (!window) { g_controller = nullptr; return false; }
   if (!lifecycle.begin_open(window_handle(window))) { DestroyWindow(window); g_controller = nullptr; return false; }
-  restore_window_layout(window); ShowWindow(window, SW_SHOW); if (reaper::inspect_window_dock_state(window).docked()) reaper::activate_docked_window(window); UpdateWindow(window); SetTimer(window, kRevisionTimer, kRevisionPollMs, nullptr);
+  g_layout.open(window, controller);
+  ShowWindow(window, SW_SHOW);
+  if (controller.view().preferences.cue_manager_auto_dock) g_layout.dock(window);
+  update_dock_button(window);
+  UpdateWindow(window);
+  SetTimer(window, kRevisionTimer, kRevisionPollMs, nullptr);
   return true;
 }
 
