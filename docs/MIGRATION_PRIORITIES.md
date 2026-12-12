@@ -14,6 +14,11 @@ ReaADR Tools is not considered a supported runtime while the Lua-to-C++ migratio
 
 ## Current gate
 
+Checkpoint `cf686a45dccc2fc4149514f041527f2a8a4e3721`: GitHub reports the push CI workflow completed successfully. This is not evidence of in-REAPER runtime parity. This branch is the current migration baseline; the older `feature/native-manager-ui-cutover` plan must not be used to infer missing implementations or merged wholesale.
+
+Complete outstanding implementation and visual parity work before the formal cross-platform manual regression campaign. Focused automated checks remain required during implementation; targeted host checks may be needed to resolve UI parity questions. Use `LUA_PARITY_MATRIX.md` as the detailed acceptance checklist. Preserve historical Lua sources in a legacy archive during final cleanup rather than deleting them, and keep that archive outside active registration, builds and packaging.
+
+
 The native CI matrix is green on Linux, Windows, and macOS. Record Cue now has a shared responsive native layout on Win32 and the host-provided SWELL paths, and the historical Lua Record Cue action is only a compatibility launcher/reference rather than a runtime workflow owner. The migration should therefore continue from in-REAPER Record Cue docking/lifecycle/keyboard smoke parity and Cue Manager presentation parity, followed by the remaining native workflow smoke gates. Do not begin legacy-host cleanup merely because CI is green; `reaper_reaadr_legacy.cpp` remains transitional host infrastructure until parity is substantially complete.
 
 ## Migration order
