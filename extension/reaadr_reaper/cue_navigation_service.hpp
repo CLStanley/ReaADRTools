@@ -13,6 +13,8 @@ struct CueNavigationApi {
   double (*get_play_position)() = nullptr;
   double (*get_cursor_position)() = nullptr;
   void (*set_edit_cursor_position)(double, bool, bool) = nullptr;
+  std::string (*selected_region_cue_key)() = nullptr;
+  bool (*toggle_transport)() = nullptr;
 };
 
 struct CueNavigationResult {

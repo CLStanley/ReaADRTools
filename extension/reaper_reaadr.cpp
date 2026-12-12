@@ -22,6 +22,7 @@
 #include "reaadr_reaper/legacy_host.hpp"
 #include "reaadr_reaper/project_state.hpp"
 #include "reaadr_ui/reaadr_ui.hpp"
+#include "reaadr_ui/cue_manager_window.hpp"
 
 #include "reaadr_core/model_repository.hpp"
 #include "reaadr_core/manager_preferences.hpp"
@@ -46,6 +47,14 @@
 namespace {
 
 bool g_runtime_host_hook_registered = false;
+bool g_cue_manager_accelerator_registered = false;
+accelerator_register_t g_cue_manager_accelerator{
+  [](MSG* message, accelerator_register_t*) {
+    return message && reaadr::ui::handle_cue_manager_key(*message) ? 1 : 0;
+  },
+  true,
+  nullptr,
+};
 
 bool refresh_native_navigation_overlay(std::string* error)
 {
@@ -432,12 +441,19 @@ bool activate_native_runtime(reaper_plugin_info_t* plugin)
     reaadr::reaper::unregister_migrated_workflow_actions(plugin);
     return false;
   }
+  g_cue_manager_accelerator_registered = plugin->Register("accelerator", &g_cue_manager_accelerator) != 0;
+  if (!g_cue_manager_accelerator_registered)
+    reaadr::reaper::legacy_host::log("Could not register Cue Manager keyboard shortcuts.");
   reaadr::reaper::legacy_host::log("Persistent native workflow runtime activated with native Action List ownership.");
   return true;
 }
 
 void deactivate_native_runtime(reaper_plugin_info_t* plugin)
 {
+  if (plugin && g_cue_manager_accelerator_registered) {
+    plugin->Register("-accelerator", &g_cue_manager_accelerator);
+    g_cue_manager_accelerator_registered = false;
+  }
   std::string error;
   if(!reaadr::reaper::shutdown_native_runtime(plugin,&error)&&!error.empty())reaadr::reaper::legacy_host::log(error);
   if(plugin&&g_runtime_host_hook_registered){plugin->Register("-hookcommand",reinterpret_cast<void*>(runtime_host_hook));g_runtime_host_hook_registered=false;}

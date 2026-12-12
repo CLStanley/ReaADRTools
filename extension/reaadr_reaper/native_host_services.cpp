@@ -252,6 +252,8 @@ CueNavigationApi native_cue_navigation_api()
     native_play_position,
     native_cursor_position,
     native_set_edit_cursor_position,
+    selected_overlay_cue_key_from_regions,
+    [] { return run_main_command(40044); },
   };
 }
 

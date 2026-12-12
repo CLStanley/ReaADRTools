@@ -7,6 +7,10 @@
 #include "reaadr_reaper/marker_cue_generation_command.hpp"
 #include "reaadr_reaper/recording_command.hpp"
 
+#include "reaadr_core/domain_utils.hpp"
+#include "reaadr_core/render_plan.hpp"
+
+#include <algorithm>
 #include <iomanip>
 #include <sstream>
 #include <utility>
@@ -28,7 +32,7 @@ CueManagerController::CueManagerController(reaper::ManagerViewApplicationService
     global_state_(global_state), navigation_api_(navigation_api), trigger_import_(std::move(trigger_import)),
     trigger_action_(std::move(trigger_action)) {}
 
-bool CueManagerController::reload()
+bool CueManagerController::reload(bool opening)
 {
   const auto launch_tab = project_state_.read(
     core::SessionModelRepository::kNamespace, kManagerLaunchTabKey);
@@ -41,32 +45,74 @@ bool CueManagerController::reload()
     requested_tab_ = launch_tab.value;
   }
 
+  opening = opening || view_.revision.empty();
+  if (opening) {
+    selected_key_.clear();
+  } else {
+    core::CueSelectionRepository selections(project_state_);
+    const auto selection = selections.load();
+    if (!selection) { view_.error = selection.error; return false; }
+    if (selection.state.manager_selected_cue_key != view_.persisted_selection)
+      selected_key_ = selection.state.manager_selected_cue_key;
+  }
   options_.selected_cue_key = selected_key_;
   const auto loaded = service_.load(options_, requested_tab_);
   if (!loaded) { view_.error = loaded.error; return false; }
   view_ = loaded.view;
-  if (view_.cues.rows.empty()) { selected_key_.clear(); view_.cues.selected_cue_key.clear(); return true; }
-  std::size_t selected = 0;
-  for (std::size_t i = 0; i < view_.cues.rows.size(); ++i)
-    if (view_.cues.rows[i].selected || view_.cues.rows[i].cue_key == selected_key_) { selected = i; break; }
-  selected_key_ = view_.cues.rows[selected].cue_key;
+  auto& rows = view_.cues.rows;
+  if (rows.empty()) {
+    selected_key_.clear();
+    view_.cues.selected_cue_key.clear();
+    return true;
+  }
+
+  auto selected = rows.end();
+  if (opening && navigation_api_.selected_region_cue_key) {
+    const auto region_key = navigation_api_.selected_region_cue_key();
+    selected = std::find_if(rows.begin(), rows.end(), [&](const auto& row) {
+      return !region_key.empty() &&
+        (row.cue_key == region_key || core::render_cue_key({{"id", row.cue_key}}) == region_key);
+    });
+  }
+  if (selected == rows.end())
+    selected = std::find_if(rows.begin(), rows.end(), [](const auto& row) { return row.selected; });
+  if (opening && selected == rows.end()) {
+    const int play_state = navigation_api_.get_play_state ? navigation_api_.get_play_state() : 0;
+    const double position = (play_state & 1) && navigation_api_.get_play_position
+      ? navigation_api_.get_play_position()
+      : navigation_api_.get_cursor_position ? navigation_api_.get_cursor_position() : 0.0;
+    for (auto row = rows.begin(); row != rows.end(); ++row) {
+      const auto start = core::parse_timecode(row->start_time, 24.0);
+      const auto end = core::parse_timecode(row->end_time, 24.0);
+      if (start && end && *start.seconds <= position && position <= *end.seconds) {
+        selected = row;
+        break;
+      }
+    }
+  }
+  if (selected == rows.end()) selected = rows.begin();
+  selected_key_ = selected->cue_key;
   view_.cues.selected_cue_key = selected_key_;
-  for (std::size_t i = 0; i < view_.cues.rows.size(); ++i) view_.cues.rows[i].selected = i == selected;
+  for (auto& row : rows) row.selected = row.cue_key == selected_key_;
   return true;
 }
 
-bool CueManagerController::reload_if_revision_changed(bool& changed)
+bool CueManagerController::reload_if_project_changed(bool& changed)
 {
   changed = false;
   core::SessionModelRepository sessions(project_state_);
   const auto revision = sessions.revision();
-  if (!revision) {
-    view_.error = revision.error;
-    return false;
-  }
-  if (view_.revision == std::to_string(revision.revision)) return true;
-  changed = true;
-  return reload();
+  if (!revision) { view_.error = revision.error; return false; }
+  core::CharacterFilterRepository filters(project_state_);
+  const auto filter = filters.load();
+  if (!filter) { view_.error = filter.error; return false; }
+  core::CueSelectionRepository selections(project_state_);
+  const auto selection = selections.load();
+  if (!selection) { view_.error = selection.error; return false; }
+  changed = view_.revision != std::to_string(revision.revision) ||
+    view_.character_filter_selection != filter.state.encoded_selection ||
+    view_.persisted_selection != selection.state.manager_selected_cue_key;
+  return !changed || reload();
 }
 
 void CueManagerController::trigger_import(const std::string& mapping, bool preview,
@@ -136,12 +182,16 @@ void CueManagerController::trigger_action(const std::string& action)
     if (!detected) view_.error = detected.error; else if (!detected.cancelled) reload();
     return;
   }
-  if (action == "cue_info") {
-    if (!reaper::run_native_cue_info_command()) view_.error = "The native Cue Info window could not be opened."; else reload();
-    return;
-  }
-  if (action == "record_cue") {
-    if (!reaper::run_native_record_cue_command()) view_.error = "The native Record Cue workflow could not be opened."; else reload();
+  if (action == "cue_info" || action == "record_cue") {
+    if (const auto* row = selected_row()) {
+      if (!reaper::select_manager_cue(project_state_, row->cue_key, refresh_overlay_, view_.error)) return;
+      view_.persisted_selection = row->cue_key;
+    }
+    const bool opened = action == "cue_info" ? reaper::run_native_cue_info_command()
+                                             : reaper::run_native_record_cue_command();
+    if (!opened) view_.error = action == "cue_info" ? "The native Cue Info window could not be opened."
+                                                   : "The native Record Cue workflow could not be opened.";
+    else reload();
     return;
   }
   if (action == "character_filter") {
@@ -261,13 +311,64 @@ bool CueManagerController::toggle_character_filter_target(const std::string& tar
 bool CueManagerController::sort_by(const std::string& key)
 { if (!core::is_cue_manager_sort_key(key)) return false; options_.sort_ascending = options_.sort_key == key ? !options_.sort_ascending : true; options_.sort_key = key; return reload(); }
 
-bool CueManagerController::select_index(int index)
+bool CueManagerController::select_index(int index, bool jump)
 {
   if (index < 0 || static_cast<std::size_t>(index) >= view_.cues.rows.size()) return false;
   const std::string key = view_.cues.rows[static_cast<std::size_t>(index)].cue_key;
-  if (!reaper::select_manager_cue(project_state_, key, refresh_overlay_, view_.error)) return false;
+  if (jump) {
+    core::SessionModelRepository sessions(project_state_);
+    core::CueSelectionRepository selections(project_state_);
+    reaper::CueNavigationService navigation(sessions, selections, navigation_api_, refresh_overlay_);
+    const auto result = navigation.navigate_to_id(key);
+    if (!result) { view_.error = result.error; return false; }
+    view_.error.clear();
+  } else if (!reaper::select_manager_cue(project_state_, key, refresh_overlay_, view_.error)) {
+    return false;
+  }
+  view_.persisted_selection = key;
   selected_key_ = key; view_.cues.selected_cue_key = key;
   for (std::size_t i = 0; i < view_.cues.rows.size(); ++i) view_.cues.rows[i].selected = static_cast<int>(i) == index;
+  return true;
+}
+
+bool CueManagerController::toggle_transport() const
+{
+  return navigation_api_.toggle_transport && navigation_api_.toggle_transport();
+}
+
+bool CueManagerController::edit_cell(const std::string& cue_key, const std::string& revision,
+                                     const std::string& column, const std::string& value,
+                                     std::string& error)
+{
+  core::SessionModelRepository sessions(project_state_);
+  const auto current = sessions.revision();
+  if (!current) { error = current.error; return false; }
+  if (std::to_string(current.revision) != revision) {
+    error = "The session changed while this cue was being edited. Reopen the cell and try again.";
+    return false;
+  }
+
+  core::CueManagerEditOptions edit;
+  edit.cue_key = cue_key;
+  if (column == "id") edit.new_cue_key = value;
+  else if (column == "character") edit.new_character = value;
+  else if (column == "start_time") edit.start_time = value;
+  else if (column == "end_time") edit.end_time = value;
+  else if (column == "status") edit.status = value;
+  else if (column == "cue_type") edit.cue_type = value;
+  else if (column == "line") { edit.dialogue = value; edit.dialogue_set = true; }
+  else if (column == "notes") { edit.notes = value; edit.notes_set = true; }
+  else { error = "This cue column cannot be edited."; return false; }
+  if (value.empty() && !edit.dialogue_set && !edit.notes_set) {
+    error = "This cue field cannot be empty.";
+    return false;
+  }
+  if (selected_key_ != cue_key) edit.selection_after_edit = selected_key_;
+  const auto result = mutations_.edit(edit);
+  if (!result) { error = result.error; return false; }
+  if (edit.selection_after_edit.empty())
+    selected_key_ = edit.new_cue_key.empty() ? cue_key : edit.new_cue_key;
+  if (!reload()) { error = view_.error; return false; }
   return true;
 }
 
@@ -292,10 +393,21 @@ bool CueManagerController::navigate_displayed_row(bool next)
 
 bool CueManagerController::navigate_to_id(const std::string& cue_id, std::string& error)
 {
-  core::SessionModelRepository sessions(project_state_); core::CueSelectionRepository selections(project_state_);
-  reaper::CueNavigationService navigation(sessions, selections, navigation_api_, refresh_overlay_);
-  error.clear(); const auto result = navigation.navigate_to_id(cue_id); if (!result) { error = result.error; return false; }
-  selected_key_ = result.cue.cue_key; options_.query.clear(); options_.character.clear(); options_.status.clear(); return reload();
+  const auto first = cue_id.find_first_not_of(" \t\r\n");
+  const auto last = cue_id.find_last_not_of(" \t\r\n");
+  const std::string key = first == std::string::npos ? std::string{} : cue_id.substr(first, last - first + 1);
+  const auto& rows = view_.cues.rows;
+  const auto row = std::find_if(rows.begin(), rows.end(), [&](const auto& item) {
+    return item.cue_key == key;
+  });
+  if (row == rows.end()) {
+    error = key.empty() ? "Enter a cue ID." : "Cue not found in the displayed list: " + key;
+    return false;
+  }
+  error.clear();
+  if (select_index(static_cast<int>(row - rows.begin()), true)) return true;
+  error = view_.error;
+  return false;
 }
 
 bool CueManagerController::edit_selected(const core::CueManagerEditOptions& edit, std::string& error)

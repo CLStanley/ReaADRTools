@@ -112,9 +112,10 @@ CueManagerApplicationResult CueManagerApplicationService::edit(
     return result;
   }
 
+  const auto& edited_key = options.new_cue_key.empty() ? options.cue_key : options.new_cue_key;
+  const auto& selection = options.selection_after_edit.empty() ? edited_key : options.selection_after_edit;
   synchronize(result.edit.model.cues, "edit_cue", "Edit Cue",
-              "ReaADR: edit cue", "CueUpdated",
-              options.new_cue_key.empty() ? options.cue_key : options.new_cue_key, result);
+              "ReaADR: edit cue", "CueUpdated", selection, result);
   return result;
 }
 

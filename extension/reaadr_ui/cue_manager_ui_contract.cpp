@@ -6,7 +6,7 @@ namespace reaadr::core {
 const std::vector<CueManagerColumn>& cue_manager_columns()
 {
   static const std::vector<CueManagerColumn> columns = {
-    {"id", "Cue", 48, false}, {"character", "Character", 150, true},
+    {"id", "Cue", 48, true}, {"character", "Character", 150, true},
     {"start_time", "Start SMPTE", 112, true}, {"end_time", "End SMPTE", 112, true},
     {"status", "Status", 112, true}, {"cue_type", "Type", 84, true},
     {"line", "Line", 420, true}, {"notes", "Notes", 340, true},

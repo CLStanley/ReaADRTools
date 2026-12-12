@@ -16,6 +16,8 @@
 #ifndef _WIN32
 #include <swell/swell-dlggen.h>
 #endif
+#include "cue_manager_inline_editor.hpp"
+
 #include <algorithm>
 #include <string>
 #include <cstring>
@@ -80,6 +82,8 @@ constexpr int kReportsSummary = 48049, kReportsExport = 48050;
 constexpr int kReportsTiming = 48103;
 constexpr int kReportsMetadata = 48104;
 constexpr int kCueRefresh = 48105, kCueSync = 48106, kCueRecord = 48143, kCueInfo = 48144;
+constexpr int kInlineEdit = 48147, kCueCharacterFilter = 48146;
+CueManagerInlineEditor g_inline_editor;
 CueManagerController* g_controller = nullptr;
 // List notifications during rebuilding must not overwrite the canonical selection.
 bool g_refreshing_rows = false;
@@ -172,6 +176,15 @@ void refresh_rows(HWND hwnd)
   g_refreshing_rows = false;
 }
 
+void finish_inline_edit(HWND hwnd)
+{
+  if (!g_controller) return;
+  std::string error;
+  if (g_inline_editor.finish(*g_controller, error)) refresh_rows(hwnd);
+  if (!error.empty()) MessageBox(hwnd, error.c_str(), "ReaADR Cue Manager", 0);
+}
+
+
 void apply_tab_visibility(HWND hwnd, const std::string& tab)
 {
   const bool import = tab == "import";
@@ -187,7 +200,7 @@ void apply_tab_visibility(HWND hwnd, const std::string& tab)
     kEditDialogue, kEditNotes, kEditType, kEditStart, kEditEnd, kEditStatus,
     kApplyEdit, kEditCueId, kEditCharacter, kSearchFilter, kStatusFilter,
     kResetFilter, kJumpCueId, kJump, kNewCue, kAddCue, kRemoveCue, kCueRefresh, kCueSync,
-    kCueRecord, kCueInfo, kColumns,
+    kCueRecord, kCueInfo, kCueCharacterFilter, kColumns,
   };
   for (const int id : cue_controls)
     ShowWindow(GetDlgItem(hwnd, id), cues ? SW_SHOW : SW_HIDE);
@@ -385,6 +398,9 @@ INT_PTR cue_manager_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
         reaper::add_window_to_docker(hwnd, kWindowTitle, kDockIdentifier, layout.dock);
     }
     const HWND table = GetDlgItem(hwnd, kRows);
+    ShowWindow(GetDlgItem(hwnd, kInlineEdit), SW_HIDE);
+    // SWELL fast-click columns report the exact cell even on an already selected row.
+    SWELL_SetListViewFastClickMask(table, 0xff);
     ListView_SetExtendedListViewStyleEx(table, 0, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
     const auto& columns = core::cue_manager_columns();
     for (std::size_t i = 0; i < columns.size(); ++i) {
@@ -462,10 +478,18 @@ INT_PTR cue_manager_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
         const auto& columns = core::cue_manager_columns();
         if (change->iSubItem >= 0 && static_cast<std::size_t>(change->iSubItem) < columns.size() &&
             g_controller->sort_by(columns[change->iSubItem].key)) refresh_rows(hwnd);
-      } else if (header->code == LVN_ITEMCHANGED &&
-                 (change->uNewState & LVIS_SELECTED)) {
+      } else if ((header->code == LVN_ITEMCHANGED && (change->uNewState & LVIS_SELECTED))
+                 || header->code == NM_CLICK
+      ) {
+        if (change->iItem < 0) return 0;
         // SWELL selection notifications omit uChanged; uNewState identifies selection.
-        if (g_controller->select_index(change->iItem)) {
+        if (g_controller->select_index(change->iItem, true)) {
+          if (header->code == NM_CLICK) {
+            g_refreshing_rows = true;
+            ListView_SetItemState(GetDlgItem(hwnd, kRows), change->iItem,
+                                  LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+            g_refreshing_rows = false;
+          }
           update_details(hwnd, change->iItem);
         } else {
           // Undo the visual highlight as well as the persisted selection; the
@@ -475,14 +499,12 @@ INT_PTR cue_manager_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
           if (!error.empty()) MessageBox(hwnd, error.c_str(), "ReaADR Cue Manager", 0);
         }
       } else if (header->code == NM_DBLCLK) {
-        const auto* row = g_controller->selected_row();
-        if (row) {
-          const std::string key = row->cue_key;
-          std::string error;
-          if (!g_controller->navigate_to_id(key, error) && !error.empty())
-            MessageBox(hwnd, error.c_str(), "ReaADR Cue Manager", 0);
+        if (g_inline_editor.active()) { finish_inline_edit(hwnd); return 0; }
+        std::string error;
+        if (g_inline_editor.begin(hwnd, GetDlgItem(hwnd, kRows), GetDlgItem(hwnd, kInlineEdit),
+                                  change->iItem, change->iSubItem, g_frame_rate, *g_controller, error))
           refresh_rows(hwnd);
-        }
+        if (!error.empty()) MessageBox(hwnd, error.c_str(), "ReaADR Cue Manager", 0);
       }
     }
   }
@@ -585,7 +607,7 @@ INT_PTR cue_manager_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
     }
     return 1;
   }
-  if (message == WM_COMMAND && LOWORD(wparam) == kSessionFilter) {
+  if (message == WM_COMMAND && (LOWORD(wparam) == kSessionFilter || LOWORD(wparam) == kCueCharacterFilter)) {
     if (g_controller) {
       g_controller->trigger_action("character_filter");
       if (!g_controller->view().error.empty())
@@ -793,9 +815,6 @@ INT_PTR cue_manager_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
     GetDlgItemText(hwnd, kJumpCueId, cue_id, sizeof(cue_id));
     std::string error;
     if (g_controller && g_controller->navigate_to_id(cue_id, error)) {
-    SetDlgItemText(hwnd, kSearchFilter, "");
-    SetDlgItemText(hwnd, kCharacterFilter, "");
-    SetDlgItemText(hwnd, kStatusFilter, "Any");
       refresh_rows(hwnd);
     }
     else if (!error.empty()) MessageBox(nullptr, error.c_str(), "ReaADR Cue Manager", 0);
@@ -981,6 +1000,7 @@ BEGIN
   EDITTEXT kJumpCueId, 918, 40, 130, 20, ES_AUTOHSCROLL
   PUSHBUTTON "Go", kJump, 1054, 40, 50, 20
   PUSHBUTTON "New Cue", kNewCue, 16, 70, 82, 20
+  PUSHBUTTON "Character Filter", kCueCharacterFilter, 16, 96, 118, 24
   PUSHBUTTON "Record Current Cue", kCueRecord, 884, 70, 140, 24
   PUSHBUTTON "Cue Info", kCueInfo, 1030, 70, 90, 24
   PUSHBUTTON "Add Cue", kAddCue, 104, 70, 82, 20
@@ -994,6 +1014,7 @@ BEGIN
   LTEXT "Character", -1, 200, 730, 68, 14
   EDITTEXT kEditCharacter, 270, 728, 260, 20, ES_AUTOHSCROLL
   LTEXT "Dialogue", -1, 16, 756, 70, 14
+  EDITTEXT kInlineEdit, 0, 0, 2, 2, ES_AUTOHSCROLL | WS_BORDER
   EDITTEXT kEditDialogue, 90, 754, 330, 20, ES_AUTOHSCROLL
   LTEXT "Notes", -1, 430, 756, 50, 14
   EDITTEXT kEditNotes, 480, 754, 330, 20, ES_AUTOHSCROLL

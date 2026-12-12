@@ -2912,16 +2912,17 @@ void test_manager_view_model()
   std::string jump_error;
   selection_overlay_succeeds = false;
   const auto before_failed_manager_jump = store.values;
-  check(!controller.navigate_to_id("A", jump_error) && !jump_error.empty() &&
+  check(!controller.navigate_to_id("B", jump_error) && !jump_error.empty() &&
           controller.view().cues.rows.size() == 1 && controller.selected_row()->cue_key == "B" &&
           store.values == before_failed_manager_jump && navigation_cursor_moves == 0,
         "failed manager Jump preserves filters, selected row, and cursor");
   selection_overlay_succeeds = true;
-  check(controller.navigate_to_id("A", jump_error) &&
-          controller.view().cues.rows.size() == 2 &&
-          controller.selected_row() &&
-          controller.selected_row()->cue_key == "A" && navigation_cursor_moves == 1,
-        "native Cue Manager jump reveals and selects a cue hidden by the previous filter");
+  check(!controller.navigate_to_id("A", jump_error) && navigation_cursor_moves == 0 &&
+          controller.navigate_to_id(" B ", jump_error) && controller.view().cues.rows.size() == 1 &&
+          controller.selected_row()->cue_key == "B" && navigation_cursor_moves == 1,
+        "manager Jump only searches the displayed cue list and preserves filters");
+  check(controller.set_filters({}, {}, {}) && controller.navigate_to_id("A", jump_error),
+        "manager Jump can reach a cue after clearing the table filters");
   navigation_play_state = 1;
   navigation_play_position = 99.0;
   check(controller.navigate_next() && controller.selected_row()->cue_key == "B" &&
@@ -2972,6 +2973,45 @@ void test_manager_view_model()
   check(controller.remove_selected(remove_error) && controller.view().cues.rows.size() == 2 &&
           controller.selected_row() && controller.selected_row()->cue_key == "2",
         "native Cue Manager controller follows the post-remove renumbered selection");
+
+  model.cues.push_back({{"id", "C"}, {"character", "Actor"}, {"start_time", "1.5"},
+                        {"end_time", "2.5"}, {"line", "Overlap"}, {"status", "Not Recorded"}});
+  store.values["ReaADRTools:adr_session_model_v1"] = reaadr::core::serialize_session_model(model);
+  store.values["ReaADRTools:session_revision"] = "42";
+  reaadr::core::CueSelectionRepository selections(store);
+  check(static_cast<bool>(selections.save_selected_cue("A")) && controller.reload(),
+        "restore manager fixture with two overlapping character lanes");
+  bool changed = false;
+  reaadr::core::CharacterFilterRepository filters(store);
+  check(filters.save(reaadr::core::parse_character_filter_state("actor.lane2", true)) &&
+          controller.reload_if_project_changed(changed) && changed &&
+          controller.view().revision == "42" && controller.view().cues.rows.size() == 1 &&
+          controller.selected_row()->cue_key == "C",
+        "external character/lane filtering updates displayed cues without a session revision");
+  check(filters.save({}) && controller.reload_if_project_changed(changed) && changed &&
+          controller.view().cues.rows.size() == 3,
+        "clearing an external character filter restores all displayed rows");
+  check(static_cast<bool>(selections.save_selected_cue("B")) &&
+          controller.reload_if_project_changed(changed) && changed &&
+          controller.selected_row()->cue_key == "B" && controller.view().revision == "42",
+        "external navigation updates the highlighted row independently of session revision");
+  check(controller.reload_if_project_changed(changed) && !changed,
+        "unchanged project selection and filter state do not redraw the table");
+
+  std::string cell_error;
+  const int before_click = navigation_cursor_moves;
+  check(controller.select_index(0, true) && controller.selected_row()->cue_key == "A" &&
+          navigation_cursor_moves == before_click + 1 && navigation_cursor_position == 1.0,
+        "cue table row activation navigates to cue start");
+  check(controller.edit_cell("A", "42", "line", "", cell_error) &&
+          controller.selected_row()->dialogue.empty() &&
+          controller.selected_row()->cue_key == "A",
+        "inline editing can clear a single field and retain the edited cue");
+  const auto after_edit = store.values;
+  check(!controller.edit_cell("A", "42", "id", "Renamed", cell_error) &&
+          !cell_error.empty() && store.values == after_edit,
+        "an inline draft cannot overwrite cues after another edit changed the session revision");
+
 }
 
 void test_manager_navigation()

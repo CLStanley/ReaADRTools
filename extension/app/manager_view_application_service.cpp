@@ -1,5 +1,12 @@
 #include "manager_view_application_service.hpp"
 
+#include "reaadr_core/character_filter.hpp"
+#include "reaadr_core/cue_navigation.hpp"
+#include "reaadr_core/lane_assignment.hpp"
+#include "reaadr_core/render_plan.hpp"
+
+#include <algorithm>
+
 namespace reaadr::reaper {
 
 ManagerViewLoadResult ManagerViewApplicationService::load(
@@ -15,14 +22,30 @@ ManagerViewLoadResult ManagerViewApplicationService::load(
   const auto revision = sessions.revision();
   if (!revision) { result.error = revision.error; return result; }
   core::CueManagerViewOptions effective_options = options;
-  if (effective_options.selected_cue_key.empty()) {
-    const auto selected = project_state_.read(core::SessionModelRepository::kNamespace,
-                                              "manager_selected_cue_key");
-    if (selected && !selected.value.empty()) effective_options.selected_cue_key = selected.value;
-  }
+  core::CueSelectionRepository selections(project_state_);
+  const auto selection = selections.load();
+  if (!selection) { result.error = selection.error; return result; }
+  if (effective_options.selected_cue_key.empty())
+    effective_options.selected_cue_key = selection.state.manager_selected_cue_key;
+
+  core::CharacterFilterRepository filters(project_state_);
+  const auto filter = filters.load();
+  if (!filter) { result.error = filter.error; return result; }
   result.view = core::build_manager_view_model(
     session.model, loaded_preferences.preferences, effective_options,
     std::to_string(revision.revision), requested_tab);
+  result.view.character_filter_selection = filter.state.encoded_selection;
+  result.view.persisted_selection = selection.state.manager_selected_cue_key;
+  if (filter.state.enabled()) {
+    const auto lanes = core::assign_character_lanes(session.model.cues);
+    if (!lanes) { result.error = lanes.error; return result; }
+    auto& rows = result.view.cues.rows;
+    rows.erase(std::remove_if(rows.begin(), rows.end(), [&](const auto& row) {
+      return !core::character_lane_is_active(
+        filter.state, core::render_character_name(session.model.cues[row.model_index]),
+        lanes.lanes[row.model_index]);
+    }), rows.end());
+  }
 #ifdef REAADR_LEGACY_MANAGER_TEST_COMPAT
   core::ManagerWindowLayoutRepository legacy_layout(project_state_);
   const auto loaded_layout = legacy_layout.load(true);

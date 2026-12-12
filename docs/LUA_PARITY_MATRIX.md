@@ -83,6 +83,22 @@ The persistent native Manager no longer depends on the legacy host implementatio
 
 Focused application tests cover import preview/repository guards, and the complete fake-REAPER integration harness covers successful Full, Add Selected Characters, distinct-script merge, and Update Existing Import while proving unrelated cues are preserved.
 
+## Cue Manager table interactions
+
+Both native table surfaces route double-clicks to a field-specific editor. Text
+and timing edits submit through the existing transactional mutation service.
+Status and Type use cell-anchored choice menus. Drafts bind to the cue ID and
+session revision so an external revision cannot redirect an edit to a renamed
+or renumbered cue. Row activation navigates after paired selection and overlay
+refresh. Jump and Previous/Next operate on the displayed rows.
+
+The Manager view applies the persisted recording-pass character and lane filter
+alongside its local search filters. The modeless window polls the filter and
+Manager selection keys independently of session revisions. The project Character
+Filter is reachable from the Cues surface on both Win32 and SWELL. Verify click,
+keyboard, focus-loss commit, choice-menu dismissal, and external filter changes
+inside REAPER on each supported platform.
+
 ## Persistent Cue Manager host-action extraction
 
 Persistent Cue Manager and Import Action List orchestration now lives in

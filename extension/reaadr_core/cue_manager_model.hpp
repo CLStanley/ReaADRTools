@@ -58,6 +58,8 @@ struct CueManagerEditOptions {
   // preserve the legacy aggregate-initializer layout used by compatibility tests.
   std::string direction;
   bool direction_set = false;
+  // The table may select another cue while committing a cell on focus loss.
+  std::string selection_after_edit;
 };
 struct CueManagerEditResult {
   SessionModel model;

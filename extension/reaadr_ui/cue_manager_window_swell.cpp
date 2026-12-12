@@ -117,7 +117,7 @@ void layout_swell_manager(HWND hwnd)
   const int width = static_cast<int>(client.right - client.left);
   const int height = static_cast<int>(client.bottom - client.top);
   constexpr int margin = 16;
-  constexpr int list_top = 114;
+  constexpr int list_top = 138;
   const int content_width = std::max(120, width - margin * 2);
 
   // Keep all seven native Manager tabs reachable when REAPER gives a narrow
@@ -158,13 +158,9 @@ void layout_swell_manager(HWND hwnd)
   move_swell_control(hwnd, kJumpCueId, jump_x, 40, jump_width, 20);
   move_swell_control(hwnd, kJump, jump_x + jump_width + 6, 40, go_width, 20);
 
-  // Keep the right-side workflow actions reachable at narrower widths.
-  const int cue_info_width = 90;
-  const int record_width = 140;
-  const int cue_info_x = std::max(650, width - margin - cue_info_width);
-  const int record_x = std::max(504, cue_info_x - 6 - record_width);
-  move_swell_control(hwnd, kCueRecord, record_x, 70, record_width, 24);
-  move_swell_control(hwnd, kCueInfo, cue_info_x, 70, cue_info_width, 24);
+  move_swell_control(hwnd, kCueCharacterFilter, margin, 96, 118, 24);
+  move_swell_control(hwnd, kCueRecord, margin + 124, 96, 140, 24);
+  move_swell_control(hwnd, kCueInfo, margin + 270, 96, 90, 24);
 
   const int action_y = std::max(518, height - 40);
   const int dialogue_y = action_y - 26;
@@ -172,7 +168,7 @@ void layout_swell_manager(HWND hwnd)
   const int details_y = identity_y - 32;
   const int rows_height = std::max(260, details_y - 4 - list_top);
 
-  move_swell_control(hwnd, kCueHeader, margin, 98, content_width, 14);
+  move_swell_control(hwnd, kCueHeader, margin, 122, content_width, 14);
   move_swell_control(hwnd, kRows, margin, list_top, content_width, rows_height);
   move_swell_control(hwnd, kDetails, margin, details_y, content_width, 20);
 
@@ -247,8 +243,10 @@ void save_swell_layout(HWND hwnd)
 void refresh_external_revision(HWND hwnd)
 {
   if (!g_controller || !hwnd) return;
+  if (g_inline_editor.active() && !g_inline_editor.focused()) finish_inline_edit(hwnd);
+  if (g_inline_editor.active()) return;
   bool changed = false;
-  if (!g_controller->reload_if_revision_changed(changed) || !changed) return;
+  if (!g_controller->reload_if_project_changed(changed) || !changed) return;
   refresh_rows(hwnd);
   apply_tab_visibility(hwnd, g_controller->view().active_tab);
   update_tab_details(hwnd);
@@ -260,6 +258,7 @@ void close_swell_manager(HWND hwnd)
   if (!hwnd) return;
   KillTimer(hwnd, kRevisionTimer);
   save_swell_layout(hwnd);
+  g_inline_editor.cancel();
   const auto dock = reaper::inspect_window_dock_state(hwnd);
   if (dock.docked()) reaper::remove_window_from_docker(hwnd);
   DestroyWindow(hwnd);
@@ -274,6 +273,24 @@ INT_PTR modeless_cue_manager_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM
 
   if (message == WM_TIMER && static_cast<UINT_PTR>(wparam) == kRevisionTimer) {
     refresh_external_revision(hwnd);
+    return 1;
+  }
+
+  if (message == CueManagerInlineEditor::kCommitMessage) {
+    finish_inline_edit(hwnd);
+    SetFocus(GetDlgItem(hwnd, kRows));
+    return 1;
+  }
+  if (message == CueManagerInlineEditor::kCancelMessage) {
+    g_inline_editor.cancel();
+    SetFocus(GetDlgItem(hwnd, kRows));
+    return 1;
+  }
+  if (message == CueManagerInlineEditor::kNavigateMessage) {
+    if (g_controller && (wparam ? g_controller->navigate_next() : g_controller->navigate_previous()))
+      refresh_rows(hwnd);
+    else if (g_controller && !g_controller->view().error.empty())
+      MessageBox(hwnd, g_controller->view().error.c_str(), "ReaADR Cue Manager", 0);
     return 1;
   }
 
@@ -297,6 +314,13 @@ INT_PTR modeless_cue_manager_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM
 }
 
 } // namespace
+
+bool handle_cue_manager_key(const MSG& message)
+{
+  const auto window = reinterpret_cast<HWND>(cue_manager_lifecycle().window());
+  return g_controller && window &&
+    g_inline_editor.handle_key(window, GetDlgItem(window, kRows), message, *g_controller);
+}
 
 bool show_cue_manager(CueManagerController& controller, double frame_rate)
 {

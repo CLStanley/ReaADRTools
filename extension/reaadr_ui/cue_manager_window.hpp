@@ -14,13 +14,7 @@
 
 namespace reaadr::ui {
 
-#ifdef _WIN32
-namespace {
-// The Win32 overlay menu invokes this helper before its definition in the
-// implementation file. Keep the declaration TU-local to match that definition.
-void edit_overlay_settings(HWND hwnd);
-}
-#endif
+bool handle_cue_manager_key(const MSG& message);
 
 bool show_cue_manager(CueManagerController& controller, double frame_rate = 24.0);
 

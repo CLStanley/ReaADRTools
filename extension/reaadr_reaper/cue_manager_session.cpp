@@ -36,6 +36,8 @@ CueNavigationApi CueManagerSession::resolve_navigation_api(CueNavigationApi api)
   if (!api.get_play_position) api.get_play_position = native.get_play_position;
   if (!api.get_cursor_position) api.get_cursor_position = native.get_cursor_position;
   if (!api.set_edit_cursor_position) api.set_edit_cursor_position = native.set_edit_cursor_position;
+  if (!api.selected_region_cue_key) api.selected_region_cue_key = native.selected_region_cue_key;
+  if (!api.toggle_transport) api.toggle_transport = native.toggle_transport;
   return api;
 }
 
@@ -175,7 +177,7 @@ bool CueManagerSessionHost::open_or_activate(CueManagerSessionConfig config, std
     if (!shutdown(&error)) return false;
   }
   if (!session_) session_ = std::make_unique<CueManagerSession>(std::move(config));
-  if (!session_->reload()) {
+  if (!session_->reload(!ui::cue_manager_lifecycle().is_open())) {
     error = session_->controller().view().error;
     if (!ui::cue_manager_lifecycle().is_open()) session_.reset();
     return false;

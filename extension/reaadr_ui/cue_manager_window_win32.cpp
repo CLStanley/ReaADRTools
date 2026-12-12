@@ -7,6 +7,7 @@
 #include <commctrl.h>
 
 #include "cue_manager_window.hpp"
+#include "cue_manager_inline_editor.hpp"
 #include "cue_manager_ui_contract.hpp"
 #include "cue_manager_lifecycle.hpp"
 #include "win32_utf8.hpp"
@@ -20,7 +21,6 @@
 #include <cstring>
 #include <cctype>
 #include <map>
-#include <set>
 #include <string>
 
 namespace reaadr::ui {
@@ -82,6 +82,10 @@ constexpr int kJumpCueId = 48343;
 constexpr int kJump = 48344;
 constexpr int kClearCharacterCues = 48345;
 
+void edit_overlay_settings(HWND hwnd);
+
+constexpr int kInlineEdit = 48346;
+CueManagerInlineEditor g_inline_editor;
 CueManagerController* g_controller = nullptr;
 double g_frame_rate = 24.0;
 bool g_refreshing_rows = false;
@@ -175,6 +179,7 @@ void save_window_layout(HWND hwnd)
 void close_manager_window(HWND hwnd)
 {
   KillTimer(hwnd, kRevisionTimer); save_window_layout(hwnd);
+  g_inline_editor.cancel();
   const auto dock = reaper::inspect_window_dock_state(hwnd); if (dock.docked()) reaper::remove_window_from_docker(hwnd);
   cue_manager_lifecycle().closed(window_handle(hwnd)); DestroyWindow(hwnd);
 }
@@ -215,7 +220,22 @@ void refresh_rows(HWND hwnd)
 
 void show_error(HWND hwnd) { if (g_controller && !g_controller->view().error.empty()) win32::message_box_utf8(hwnd, g_controller->view().error, "ReaADR Cue Manager", MB_OK | MB_ICONERROR); }
 void reload_and_refresh(HWND hwnd) { if (!g_controller) return; if (g_controller->reload()) refresh_rows(hwnd); else show_error(hwnd); }
-void poll_external_changes(HWND hwnd) { if (!g_controller) return; bool changed = false; if (g_controller->reload_if_revision_changed(changed) && changed) refresh_rows(hwnd); }
+void finish_inline_edit(HWND hwnd)
+{
+  if (!g_controller) return;
+  std::string error;
+  if (g_inline_editor.finish(*g_controller, error)) refresh_rows(hwnd);
+  if (!error.empty()) win32::message_box_utf8(hwnd, error, "ReaADR Cue Manager", MB_OK | MB_ICONERROR);
+}
+
+void poll_external_changes(HWND hwnd)
+{
+  if (!g_controller) return;
+  if (g_inline_editor.active() && !g_inline_editor.focused()) finish_inline_edit(hwnd);
+  bool changed = false;
+  if (!g_inline_editor.active() && g_controller->reload_if_project_changed(changed) && changed)
+    refresh_rows(hwnd);
+}
 
 void populate_new_cue(HWND hwnd)
 {
@@ -314,41 +334,9 @@ void clear_character_cues(HWND hwnd)
 void show_character_filter_tools(HWND hwnd)
 {
   if (!g_controller) return;
-  const auto& rows = g_controller->view().cues.rows;
-  std::set<std::string> characters;
-  for (const auto& row : rows) if (!row.character.empty()) characters.insert(row.character);
-  if (characters.empty()) {
-    MessageBoxW(hwnd, L"No cue characters are available in the current session.", L"ReaADR Character Filter", MB_OK | MB_ICONINFORMATION);
-    return;
-  }
-
-  HMENU menu = CreatePopupMenu();
-  if (!menu) return;
-  constexpr UINT kClear = 1;
-  AppendMenuW(menu, MF_STRING, kClear, L"Show all characters");
-  AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-  std::vector<std::string> choices(characters.begin(), characters.end());
-  for (std::size_t index = 0; index < choices.size(); ++index) {
-    const std::wstring label = win32::utf8_to_wide(choices[index]);
-    AppendMenuW(menu, MF_STRING, 2 + static_cast<UINT>(index), label.c_str());
-  }
-
-  RECT anchor{};
-  HWND button = control(hwnd, kCharacterFilter);
-  if (button) GetWindowRect(button, &anchor); else GetWindowRect(hwnd, &anchor);
-  const UINT choice = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RIGHTBUTTON,
-                                     anchor.left, anchor.bottom, 0, hwnd, nullptr);
-  DestroyMenu(menu);
-  if (choice == 0) return;
-
-  const std::string character = choice == kClear ? std::string{} : choices[choice - 2];
-  SetDlgItemTextW(hwnd, kCharacter, win32::utf8_to_wide(character).c_str());
-  std::string status = control_text(hwnd, kStatus);
-  if (status == "Any") status.clear();
-  if (g_controller->set_filters(control_text(hwnd, kSearch), character, status))
-    refresh_rows(hwnd);
-  else
-    show_error(hwnd);
+  g_controller->trigger_action("character_filter");
+  if (!g_controller->view().error.empty()) show_error(hwnd);
+  else refresh_rows(hwnd);
 }
 
 void show_overlay_tools(HWND hwnd)
@@ -759,6 +747,8 @@ void create_window_controls(HWND hwnd)
   create_child(hwnd, L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL | ES_READONLY, 16, 576, 1040, 24, kDetails);
   create_child(hwnd, L"STATIC", L"Cue ID", 0, 16, 610, 52, 18, kLabelCueId); create_child(hwnd, L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, 70, 606, 118, 24, kEditCueId);
   create_child(hwnd, L"STATIC", L"Character", 0, 198, 610, 68, 18, kLabelCharacter); create_child(hwnd, L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, 270, 606, 220, 24, kEditCharacter);
+  create_child(hwnd, L"EDIT", L"", ES_AUTOHSCROLL | WS_BORDER, 0, 0, 0, 0, kInlineEdit);
+  ShowWindow(control(hwnd, kInlineEdit), SW_HIDE);
   create_child(hwnd, L"STATIC", L"Type", 0, 502, 610, 38, 18, kLabelType); create_child(hwnd, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 544, 606, 140, 160, kEditType);
   create_child(hwnd, L"STATIC", L"Status", 0, 696, 610, 44, 18, kLabelStatus); create_child(hwnd, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 744, 606, 180, 180, kEditStatus);
   create_child(hwnd, L"STATIC", L"Dialogue", 0, 16, 642, 58, 18, kLabelDialogue); create_child(hwnd, L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, 78, 638, 412, 24, kEditDialogue);
@@ -822,9 +812,6 @@ void jump_to_cue(HWND hwnd)
   const std::string cue_id = control_text(hwnd, kJumpCueId);
   std::string error;
   if (g_controller->navigate_to_id(cue_id, error)) {
-    SetDlgItemTextW(hwnd, kSearch, L"");
-    SetDlgItemTextW(hwnd, kCharacter, L"");
-    SetDlgItemTextW(hwnd, kStatus, L"Any");
     refresh_rows(hwnd);
   } else if (!error.empty()) {
     win32::message_box_utf8(hwnd, error, "ReaADR Cue Manager", MB_OK | MB_ICONERROR);
@@ -856,12 +843,43 @@ LRESULT CALLBACK cue_manager_wnd_proc(HWND hwnd, UINT message, WPARAM wparam, LP
     case WM_NOTIFY: {
       if (!g_controller || g_refreshing_rows) break; const auto* header = reinterpret_cast<const NMHDR*>(lparam); if (!header || header->idFrom != kRows) break; const auto* change = reinterpret_cast<const NMLISTVIEW*>(lparam);
       if (header->code == LVN_COLUMNCLICK) { const auto& columns = core::cue_manager_columns(); if (change->iSubItem >= 0 && static_cast<std::size_t>(change->iSubItem) < columns.size() && g_controller->sort_by(columns[change->iSubItem].key)) refresh_rows(hwnd); return 0; }
-      if (header->code == LVN_ITEMCHANGED && (change->uNewState & LVIS_SELECTED)) { if (g_controller->select_index(change->iItem)) update_details(hwnd); else { refresh_rows(hwnd); show_error(hwnd); } return 0; }
-      if (header->code == NM_DBLCLK) { const auto* row = g_controller->selected_row(); if (row) { std::string error; if (!g_controller->navigate_to_id(row->cue_key, error) && !error.empty()) win32::message_box_utf8(hwnd, error, "ReaADR Cue Manager", MB_OK | MB_ICONERROR); refresh_rows(hwnd); } return 0; }
+      if (header->code == NM_CLICK ||
+          (header->code == LVN_ITEMCHANGED && (change->uNewState & LVIS_SELECTED) &&
+           !(GetKeyState(VK_LBUTTON) & 0x8000))) {
+        const int index = header->code == NM_CLICK
+          ? reinterpret_cast<const NMITEMACTIVATE*>(lparam)->iItem : change->iItem;
+        if (index < 0) return 0;
+        if (g_controller->select_index(index, true)) update_details(hwnd);
+        else { refresh_rows(hwnd); show_error(hwnd); }
+        return 0;
+      }
+      if (header->code == NM_DBLCLK) {
+        if (g_inline_editor.active()) { finish_inline_edit(hwnd); return 0; }
+        const auto* cell = reinterpret_cast<const NMITEMACTIVATE*>(lparam);
+        std::string error;
+        if (g_inline_editor.begin(hwnd, control(hwnd, kRows), control(hwnd, kInlineEdit),
+                                  cell->iItem, cell->iSubItem, g_frame_rate, *g_controller, error))
+          refresh_rows(hwnd);
+        if (!error.empty()) win32::message_box_utf8(hwnd, error, "ReaADR Cue Manager", MB_OK | MB_ICONERROR);
+        return 0;
+      }
       break;
     }
+    case CueManagerInlineEditor::kCommitMessage:
+      finish_inline_edit(hwnd); if (!wparam) SetFocus(control(hwnd, kRows)); return 0;
+    case CueManagerInlineEditor::kCancelMessage:
+      g_inline_editor.cancel(); SetFocus(control(hwnd, kRows)); return 0;
+    case CueManagerInlineEditor::kNavigateMessage:
+      if (g_controller && (wparam ? g_controller->navigate_next() : g_controller->navigate_previous()))
+        refresh_rows(hwnd);
+      else show_error(hwnd);
+      return 0;
     case WM_COMMAND: {
       const int command = LOWORD(wparam);
+      if (command == kInlineEdit && HIWORD(wparam) == EN_KILLFOCUS) {
+        PostMessage(hwnd, CueManagerInlineEditor::kCommitMessage, 1, 0);
+        return 0;
+      }
       if (command == kModuleCues) { reload_and_refresh(hwnd); return 0; }
       if (command == kModuleImport) { show_import_tools(hwnd); return 0; }
       if (command == kModuleSession) { show_session_tools(hwnd); return 0; } if (command == kModuleReports) { show_reports_tools(hwnd); return 0; } if (command == kModuleOverlay) { show_overlay_tools(hwnd); return 0; }
@@ -870,7 +888,7 @@ LRESULT CALLBACK cue_manager_wnd_proc(HWND hwnd, UINT message, WPARAM wparam, LP
       if (command == kResetFilter) { SetDlgItemTextW(hwnd, kSearch, L""); SetDlgItemTextW(hwnd, kCharacter, L""); SetDlgItemTextW(hwnd, kStatus, L"Any"); if (g_controller && g_controller->set_filters({}, {}, {})) refresh_rows(hwnd); return 0; }
       if (command == kCharacterFilter) { show_character_filter_tools(hwnd); return 0; }
       if (command == kClearCharacterCues) { clear_character_cues(hwnd); return 0; }
-      if (command == kRecord || command == kCueInfo || command == kRefresh || command == kSync) { if (!g_controller) return 0; const char* action = command == kRecord ? "record_cue" : command == kCueInfo ? "cue_info" : command == kRefresh ? "refresh_session" : "sync_regions"; g_controller->trigger_action(action); reload_and_refresh(hwnd); return 0; }
+      if (command == kRecord || command == kCueInfo || command == kRefresh || command == kSync) { if (!g_controller) return 0; const char* action = command == kRecord ? "record_cue" : command == kCueInfo ? "cue_info" : command == kRefresh ? "refresh_session" : "sync_regions"; g_controller->trigger_action(action); if (!g_controller->view().error.empty()) show_error(hwnd); else reload_and_refresh(hwnd); return 0; }
       if (command == kNewCue) { populate_new_cue(hwnd); return 0; } if (command == kAddCue) { add_cue(hwnd); return 0; }
       if (command == kRemoveCue) { const auto* row = g_controller ? g_controller->selected_row() : nullptr; if (!row) { MessageBoxW(hwnd, L"Select a cue before removing it.", L"ReaADR Cue Manager", MB_OK | MB_ICONINFORMATION); return 0; } const std::string prompt = "Remove cue " + row->cue_key + " (" + row->character + ")?"; if (win32::message_box_utf8(hwnd, prompt, "ReaADR Cue Manager", MB_YESNO | MB_ICONWARNING) == IDYES) { std::string error; if (g_controller->remove_selected(error)) refresh_rows(hwnd); else if (!error.empty()) win32::message_box_utf8(hwnd, error, "ReaADR Cue Manager", MB_OK | MB_ICONERROR); } return 0; }
       if (command == kApplyEdit) { apply_edit(hwnd); return 0; }
@@ -885,6 +903,13 @@ LRESULT CALLBACK cue_manager_wnd_proc(HWND hwnd, UINT message, WPARAM wparam, LP
 }
 
 } // namespace
+
+bool handle_cue_manager_key(const MSG& message)
+{
+  const auto window = reinterpret_cast<HWND>(cue_manager_lifecycle().window());
+  return g_controller && window &&
+    g_inline_editor.handle_key(window, control(window, kRows), message, *g_controller);
+}
 
 bool show_cue_manager(CueManagerController& controller, double frame_rate)
 {

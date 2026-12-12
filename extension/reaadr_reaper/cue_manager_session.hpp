@@ -49,7 +49,7 @@ public:
   CueManagerSession(const CueManagerSession&) = delete;
   CueManagerSession& operator=(const CueManagerSession&) = delete;
 
-  bool reload() { return controller_.reload(); }
+  bool reload(bool opening = false) { return controller_.reload(opening); }
   bool show();
   CueImportPreviewResult preview_import_content(
     const std::string& content,
