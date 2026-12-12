@@ -17,6 +17,7 @@
 #include <swell/swell-dlggen.h>
 #endif
 #include "cue_manager_inline_editor.hpp"
+#include "cue_manager_hover.hpp"
 
 #include <algorithm>
 #include <string>
@@ -82,7 +83,8 @@ constexpr int kReportsSummary = 48049, kReportsExport = 48050;
 constexpr int kReportsTiming = 48103;
 constexpr int kReportsMetadata = 48104;
 constexpr int kCueRefresh = 48105, kCueSync = 48106, kCueRecord = 48143, kCueInfo = 48144;
-constexpr int kInlineEdit = 48147, kCueCharacterFilter = 48146;
+constexpr int kInlineEdit = 48147, kCueCharacterFilter = 48146, kHoverPopup = 48148;
+CueManagerHover g_hover;
 CueManagerInlineEditor g_inline_editor;
 CueManagerController* g_controller = nullptr;
 // List notifications during rebuilding must not overwrite the canonical selection.
@@ -147,6 +149,7 @@ void update_details(HWND hwnd, int index)
 void refresh_rows(HWND hwnd)
 {
   if (!g_controller) return;
+  g_hover.dismiss(GetDlgItem(hwnd, kHoverPopup));
   g_refreshing_rows = true;
   const HWND table = GetDlgItem(hwnd, kRows);
   ListView_DeleteAllItems(table);
@@ -399,6 +402,7 @@ INT_PTR cue_manager_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
     }
     const HWND table = GetDlgItem(hwnd, kRows);
     ShowWindow(GetDlgItem(hwnd, kInlineEdit), SW_HIDE);
+    ShowWindow(GetDlgItem(hwnd, kHoverPopup), SW_HIDE);
     // SWELL fast-click columns report the exact cell even on an already selected row.
     SWELL_SetListViewFastClickMask(table, 0xff);
     ListView_SetExtendedListViewStyleEx(table, 0, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
@@ -1014,6 +1018,7 @@ BEGIN
   LTEXT "Character", -1, 200, 730, 68, 14
   EDITTEXT kEditCharacter, 270, 728, 260, 20, ES_AUTOHSCROLL
   LTEXT "Dialogue", -1, 16, 756, 70, 14
+  EDITTEXT kHoverPopup, 0, 0, 2, 2, ES_MULTILINE | ES_READONLY | WS_VSCROLL | WS_BORDER
   EDITTEXT kInlineEdit, 0, 0, 2, 2, ES_AUTOHSCROLL | WS_BORDER
   EDITTEXT kEditDialogue, 90, 754, 330, 20, ES_AUTOHSCROLL
   LTEXT "Notes", -1, 430, 756, 50, 14

@@ -8,6 +8,7 @@
 
 #include "cue_manager_window.hpp"
 #include "cue_manager_inline_editor.hpp"
+#include "cue_manager_hover.hpp"
 #include "cue_manager_ui_contract.hpp"
 #include "cue_manager_lifecycle.hpp"
 #include "win32_utf8.hpp"
@@ -84,7 +85,8 @@ constexpr int kClearCharacterCues = 48345;
 
 void edit_overlay_settings(HWND hwnd);
 
-constexpr int kInlineEdit = 48346;
+constexpr int kInlineEdit = 48346, kHoverPopup = 48347;
+CueManagerHover g_hover;
 CueManagerInlineEditor g_inline_editor;
 CueManagerController* g_controller = nullptr;
 double g_frame_rate = 24.0;
@@ -180,6 +182,7 @@ void close_manager_window(HWND hwnd)
 {
   KillTimer(hwnd, kRevisionTimer); save_window_layout(hwnd);
   g_inline_editor.cancel();
+  g_hover.dismiss(control(hwnd, kHoverPopup));
   const auto dock = reaper::inspect_window_dock_state(hwnd); if (dock.docked()) reaper::remove_window_from_docker(hwnd);
   cue_manager_lifecycle().closed(window_handle(hwnd)); DestroyWindow(hwnd);
 }
@@ -205,6 +208,7 @@ void update_details(HWND hwnd)
 void refresh_rows(HWND hwnd)
 {
   if (!g_controller) return; HWND table = control(hwnd, kRows); if (!table) return;
+  g_hover.dismiss(control(hwnd, kHoverPopup));
   g_refreshing_rows = true; ListView_DeleteAllItems(table); const auto& rows = g_controller->view().cues.rows; int selected = -1;
   for (std::size_t index = 0; index < rows.size(); ++index) {
     const auto& row = rows[index];
@@ -749,6 +753,9 @@ void create_window_controls(HWND hwnd)
   create_child(hwnd, L"STATIC", L"Character", 0, 198, 610, 68, 18, kLabelCharacter); create_child(hwnd, L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, 270, 606, 220, 24, kEditCharacter);
   create_child(hwnd, L"EDIT", L"", ES_AUTOHSCROLL | WS_BORDER, 0, 0, 0, 0, kInlineEdit);
   ShowWindow(control(hwnd, kInlineEdit), SW_HIDE);
+  create_child(hwnd, L"EDIT", L"", ES_MULTILINE | ES_READONLY | WS_VSCROLL | WS_BORDER,
+               0, 0, 0, 0, kHoverPopup);
+  ShowWindow(control(hwnd, kHoverPopup), SW_HIDE);
   create_child(hwnd, L"STATIC", L"Type", 0, 502, 610, 38, 18, kLabelType); create_child(hwnd, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 544, 606, 140, 160, kEditType);
   create_child(hwnd, L"STATIC", L"Status", 0, 696, 610, 44, 18, kLabelStatus); create_child(hwnd, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 744, 606, 180, 180, kEditStatus);
   create_child(hwnd, L"STATIC", L"Dialogue", 0, 16, 642, 58, 18, kLabelDialogue); create_child(hwnd, L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, 78, 638, 412, 24, kEditDialogue);
@@ -838,7 +845,20 @@ LRESULT CALLBACK cue_manager_wnd_proc(HWND hwnd, UINT message, WPARAM wparam, LP
     case WM_CREATE: create_window_controls(hwnd); layout_window_controls(hwnd); refresh_rows(hwnd); return 0;
     case WM_SIZE: if (wparam != SIZE_MINIMIZED) layout_window_controls(hwnd); return 0;
     case WM_GETMINMAXINFO: { auto* info = reinterpret_cast<MINMAXINFO*>(lparam); if (info) { info->ptMinTrackSize.x = kMinWindowWidth; info->ptMinTrackSize.y = kMinWindowHeight; } return 0; }
-    case WM_TIMER: if (wparam == kRevisionTimer) poll_external_changes(hwnd); return 0;
+    case WM_TIMER:
+      if (wparam == kRevisionTimer) {
+        poll_external_changes(hwnd);
+        if (g_controller) {
+          g_hover.update(hwnd, control(hwnd, kRows), control(hwnd, kHoverPopup),
+                         g_controller->view(), g_inline_editor.active(),
+                         {{kJump, "jump"}, {kPrevious, "prev"}, {kNext, "next"},
+                          {kRecord, "record"}, {kAddCue, "add"}, {kRemoveCue, "remove"},
+                          {kCharacterFilter, "filter"}, {kRefresh, "sync"},
+                          {kSync, "region_timing"}, {kCueInfo, "info"},
+                          {kColumns, "columns"}, {kApplyEdit, "apply_edit"}});
+        }
+      }
+      return 0;
     case kRefreshExistingWindow: reload_and_refresh(hwnd); return 0;
     case WM_NOTIFY: {
       if (!g_controller || g_refreshing_rows) break; const auto* header = reinterpret_cast<const NMHDR*>(lparam); if (!header || header->idFrom != kRows) break; const auto* change = reinterpret_cast<const NMLISTVIEW*>(lparam);

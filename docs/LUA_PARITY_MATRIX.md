@@ -99,6 +99,11 @@ Filter is reachable from the Cues surface on both Win32 and SWELL. Verify click,
 keyboard, focus-loss commit, choice-menu dismissal, and external filter changes
 inside REAPER on each supported platform.
 
+The cue table also uses independent project preferences for hover previews and
+tooltips. Clipped dialogue and notes open a wrapped, read-only preview with
+scrolling for longer text. Editable cells and cue actions expose delayed
+tooltips. Neither interaction changes cue selection or saves the session.
+
 ## Persistent Cue Manager host-action extraction
 
 Persistent Cue Manager and Import Action List orchestration now lives in

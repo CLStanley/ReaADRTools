@@ -259,6 +259,7 @@ void close_swell_manager(HWND hwnd)
   KillTimer(hwnd, kRevisionTimer);
   save_swell_layout(hwnd);
   g_inline_editor.cancel();
+  g_hover.dismiss(GetDlgItem(hwnd, kHoverPopup));
   const auto dock = reaper::inspect_window_dock_state(hwnd);
   if (dock.docked()) reaper::remove_window_from_docker(hwnd);
   DestroyWindow(hwnd);
@@ -273,6 +274,15 @@ INT_PTR modeless_cue_manager_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM
 
   if (message == WM_TIMER && static_cast<UINT_PTR>(wparam) == kRevisionTimer) {
     refresh_external_revision(hwnd);
+    if (g_controller) {
+      g_hover.update(hwnd, GetDlgItem(hwnd, kRows), GetDlgItem(hwnd, kHoverPopup),
+                     g_controller->view(), g_inline_editor.active(),
+                     {{kJump, "jump"}, {kPrevious, "prev"}, {kNext, "next"},
+                      {kCueRecord, "record"}, {kAddCue, "add"}, {kRemoveCue, "remove"},
+                      {kCueCharacterFilter, "filter"}, {kCueRefresh, "sync"},
+                      {kCueSync, "region_timing"}, {kCueInfo, "info"},
+                      {kColumns, "columns"}, {kApplyEdit, "apply_edit"}});
+    }
     return 1;
   }
 

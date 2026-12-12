@@ -33,6 +33,9 @@ const std::vector<CueManagerAction>& cue_manager_actions()
     {"filter", "Character Filter", "Enable or disable character tracks for focused recording passes."},
     {"sync", "Refresh Session", "Repair generated tracks, regions, cue audio, filters, and overlays."},
     {"info", "Info Panel", "Open the large cue information panel for the selected cue."},
+    {"region_timing", "Update Cues From Regions", "Apply timing from matching generated regions to the session cues."},
+    {"columns", "Columns", "Adjust or reset the cue table column widths."},
+    {"apply_edit", "Apply Edit", "Save the selected cue using the fields below the table."},
   };
   return actions;
 }
