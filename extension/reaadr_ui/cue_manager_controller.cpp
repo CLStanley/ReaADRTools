@@ -11,6 +11,7 @@
 #include "reaadr_core/render_plan.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <iomanip>
 #include <sstream>
 #include <utility>
@@ -18,6 +19,8 @@
 namespace reaadr::ui {
 namespace {
 constexpr const char* kManagerLaunchTabKey = "ui.manager.launch_tab";
+constexpr const char* kCanonicalSessionRequired =
+  "Create a ReaADR session from Session Tools or Import before editing cues.";
 }
 
 CueManagerController::CueManagerController(reaper::ManagerViewApplicationService& service,
@@ -27,9 +30,10 @@ CueManagerController::CueManagerController(reaper::ManagerViewApplicationService
                                            std::function<void(const std::string&, bool, const std::string&, const std::string&)> trigger_import,
                                            std::function<void(const std::string&)> trigger_action,
                                            std::function<bool(std::string*)> refresh_overlay,
-                                           core::GlobalStateStore* global_state)
+                                           core::GlobalStateStore* global_state,
+                                           std::function<double()> frame_rate)
   : refresh_overlay_(std::move(refresh_overlay)), service_(service), mutations_(mutations), project_state_(project_state),
-    global_state_(global_state), navigation_api_(navigation_api), trigger_import_(std::move(trigger_import)),
+    global_state_(global_state), navigation_api_(navigation_api), frame_rate_(std::move(frame_rate)), trigger_import_(std::move(trigger_import)),
     trigger_action_(std::move(trigger_action)) {}
 
 bool CueManagerController::reload(bool opening)
@@ -48,7 +52,7 @@ bool CueManagerController::reload(bool opening)
   opening = opening || view_.revision.empty();
   if (opening) {
     selected_key_.clear();
-  } else {
+  } else if (view_.canonical()) {
     core::CueSelectionRepository selections(project_state_);
     const auto selection = selections.load();
     if (!selection) { view_.error = selection.error; return false; }
@@ -103,6 +107,11 @@ bool CueManagerController::reload_if_project_changed(bool& changed)
   core::SessionModelRepository sessions(project_state_);
   const auto revision = sessions.revision();
   if (!revision) { view_.error = revision.error; return false; }
+  if (!view_.canonical()) {
+    changed = view_.revision != std::to_string(revision.revision) ||
+      service_.preview_changed();
+    return !changed || reload();
+  }
   core::CharacterFilterRepository filters(project_state_);
   const auto filter = filters.load();
   if (!filter) { view_.error = filter.error; return false; }
@@ -148,7 +157,7 @@ bool CueManagerController::save_preferences(
   }
   const auto saved = preferences.save(next);
   if (!saved) { view_.error = saved.error; return false; }
-  if (refresh_overlay_) {
+  if (view_.canonical() && refresh_overlay_) {
     std::string error;
     if (!refresh_overlay_(&error)) {
       view_.error = error.empty() ? "Preferences were saved, but the overlay could not be refreshed." : error;
@@ -161,6 +170,13 @@ bool CueManagerController::save_preferences(
 void CueManagerController::trigger_action(const std::string& action)
 {
   view_.error.clear();
+  if (!view_.canonical() &&
+      (action == "record_cue" || action == "cue_info" || action == "character_filter" ||
+       action == "refresh_session" || action == "sync_regions" ||
+       action == "refresh_overlay" || action == "clear_character_cues")) {
+    view_.error = kCanonicalSessionRequired;
+    return;
+  }
   if (action == "validate_session") {
     core::SessionModelRepository sessions(project_state_);
     const auto loaded = sessions.load();
@@ -284,6 +300,7 @@ core::CharacterFilterLoadResult CueManagerController::character_filter_state() c
 
 bool CueManagerController::apply_character_filter(const std::vector<std::string>& tokens, bool hide_inactive_regions, std::string& error)
 {
+  if (!view_.canonical()) { error = kCanonicalSessionRequired; return false; }
   error.clear(); const auto result = reaper::apply_native_character_filter_tokens(tokens, hide_inactive_regions);
   if (!result) { error = result.error; view_.error = result.error; return false; }
   if (refresh_overlay_) { std::string overlay_error; if (!refresh_overlay_(&overlay_error)) { error = overlay_error.empty() ? "The character filter was applied, but the overlay could not be refreshed." : overlay_error; view_.error = error; return false; } }
@@ -305,14 +322,52 @@ bool CueManagerController::toggle_character_filter_target(const std::string& tar
   return apply_character_filter(core::toggle_character_filter_target(catalog, target_key), hide_inactive_regions, error);
 }
 
+const char* CueManagerController::preview_message() const
+{
+  switch (view_.source) {
+    case core::CueManagerSource::regions:
+      return "Project regions (read-only). Use Session > Adopt Existing Regions to edit.";
+    case core::CueManagerSource::markers:
+      return "Project markers (read-only). Use Session > Generate Cues From Markers/Regions to edit.";
+    case core::CueManagerSource::empty:
+      return "No session, regions, or markers. Import a cue sheet to get started.";
+    case core::CueManagerSource::session:
+      return "";
+  }
+  return "";
+}
+
+double CueManagerController::display_frame_rate() const
+{
+  const double rate = frame_rate_ ? frame_rate_() : 24.0;
+  return std::isfinite(rate) && rate > 0.0 ? rate : 24.0;
+}
+
+std::string CueManagerController::column_heading(const core::CueManagerColumn& column) const
+{
+  return column.label + (column.key == options_.sort_key
+    ? (options_.sort_ascending ? " ^" : " v") : "");
+}
+
 bool CueManagerController::sort_by(const std::string& key)
 { if (!core::is_cue_manager_sort_key(key)) return false; options_.sort_ascending = options_.sort_key == key ? !options_.sort_ascending : true; options_.sort_key = key; return reload(); }
 
 bool CueManagerController::select_index(int index, bool jump)
 {
   if (index < 0 || static_cast<std::size_t>(index) >= view_.cues.rows.size()) return false;
-  const std::string key = view_.cues.rows[static_cast<std::size_t>(index)].cue_key;
-  if (jump) {
+  const auto& row = view_.cues.rows[static_cast<std::size_t>(index)];
+  const std::string key = row.cue_key;
+  if (!view_.canonical()) {
+    view_.error.clear();
+    if (jump) {
+      const auto time = core::parse_timecode(row.start_time, display_frame_rate());
+      if (!time || !navigation_api_.set_edit_cursor_position) {
+        view_.error = "Could not navigate to the project marker or region.";
+        return false;
+      }
+      navigation_api_.set_edit_cursor_position(*time.seconds, true, false);
+    }
+  } else if (jump) {
     core::SessionModelRepository sessions(project_state_);
     core::CueSelectionRepository selections(project_state_);
     reaper::CueNavigationService navigation(sessions, selections, navigation_api_, refresh_overlay_);
@@ -322,7 +377,7 @@ bool CueManagerController::select_index(int index, bool jump)
   } else if (!reaper::select_manager_cue(project_state_, key, refresh_overlay_, view_.error)) {
     return false;
   }
-  view_.persisted_selection = key;
+  if (view_.canonical()) view_.persisted_selection = key;
   selected_key_ = key; view_.cues.selected_cue_key = key;
   for (std::size_t i = 0; i < view_.cues.rows.size(); ++i) view_.cues.rows[i].selected = static_cast<int>(i) == index;
   return true;
@@ -337,6 +392,7 @@ bool CueManagerController::edit_cell(const std::string& cue_key, const std::stri
                                      const std::string& column, const std::string& value,
                                      std::string& error)
 {
+  if (!view_.canonical()) { error = kCanonicalSessionRequired; return false; }
   core::SessionModelRepository sessions(project_state_);
   const auto current = sessions.revision();
   if (!current) { error = current.error; return false; }
@@ -382,6 +438,8 @@ bool CueManagerController::navigate_previous() { return navigate_displayed_row(f
 bool CueManagerController::navigate_displayed_row(bool next)
 {
   const auto* target = core::adjacent_cue_manager_row(view_.cues, next); if (!target) return false;
+  if (!view_.canonical())
+    return select_index(static_cast<int>(target - view_.cues.rows.data()), true);
   core::SessionModelRepository sessions(project_state_); core::CueSelectionRepository selections(project_state_);
   reaper::CueNavigationService navigation(sessions, selections, navigation_api_, refresh_overlay_);
   const auto result = navigation.navigate_to_id(target->cue_key); if (!result) { view_.error = result.error; return false; }
@@ -409,6 +467,7 @@ bool CueManagerController::navigate_to_id(const std::string& cue_id, std::string
 
 bool CueManagerController::edit_selected(const core::CueManagerEditOptions& edit, std::string& error)
 {
+  if (!view_.canonical()) { error = kCanonicalSessionRequired; return false; }
   core::CueManagerEditOptions options = edit; options.cue_key = selected_key_; const auto result = mutations_.edit(options);
   if (!result) { error = result.error; return false; } if (!options.new_cue_key.empty()) selected_key_ = options.new_cue_key;
   project_state_.write(core::SessionModelRepository::kNamespace, "manager_selected_cue_key", selected_key_); return reload();
@@ -426,12 +485,28 @@ core::CueManagerAddOptions CueManagerController::default_add_options() const
 
 bool CueManagerController::add_cue(const core::CueManagerAddOptions& cue, std::string& error)
 {
-  const auto result = mutations_.add(cue); if (!result) { error = result.error; return false; }
-  selected_key_ = result.mutation.selected_cue_key; options_.query.clear(); options_.character.clear(); options_.status.clear(); return reload();
+  if (!view_.canonical()) { error = kCanonicalSessionRequired; return false; }
+  const auto result = mutations_.add(cue);
+  if (!result) { error = result.error; return false; }
+
+  // The mutation already persisted paired selection and refreshed the overlay.
+  // Move only the cursor after the render transaction has committed.
+  const auto start = result.mutation.affected_cue.find("start_time");
+  if (start != result.mutation.affected_cue.end() && navigation_api_.set_edit_cursor_position) {
+    const auto timing = core::parse_timecode(start->second, display_frame_rate());
+    if (timing) navigation_api_.set_edit_cursor_position(*timing.seconds, true, false);
+  }
+  selected_key_ = result.mutation.selected_cue_key;
+  options_.query.clear();
+  options_.character.clear();
+  options_.status.clear();
+  if (!reload()) { error = view_.error; return false; }
+  return true;
 }
 
 bool CueManagerController::remove_selected(std::string& error)
 {
+  if (!view_.canonical()) { error = kCanonicalSessionRequired; return false; }
   if (selected_key_.empty()) { error = "Select a cue before removing it."; return false; }
   const auto result = mutations_.remove(selected_key_); if (!result) { error = result.error; return false; }
   selected_key_ = result.mutation.selected_cue_key; return reload();

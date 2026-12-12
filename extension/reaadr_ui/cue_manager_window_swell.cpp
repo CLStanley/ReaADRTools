@@ -117,7 +117,9 @@ void layout_swell_manager(HWND hwnd)
   const int width = static_cast<int>(client.right - client.left);
   const int height = static_cast<int>(client.bottom - client.top);
   constexpr int margin = 16;
-  constexpr int list_top = 138;
+  const bool show_columns = g_controller && g_controller->view().active_tab == "cues";
+  g_columns.layout(hwnd, kColumns, 122, width, show_columns);
+  const int list_top = show_columns && g_columns.expanded() ? 166 : 138;
   const int content_width = std::max(1, width - margin * 2);
 
   // Keep all seven native Manager tabs reachable when REAPER gives a narrow
@@ -146,7 +148,7 @@ void layout_swell_manager(HWND hwnd)
   move_swell_label(hwnd, "Status", status_label_x, 42, 48, 14, false);
   const int status_x = status_label_x + 50;
   const int status_width = std::max(95, std::min(145, width / 8));
-  move_swell_control(hwnd, kStatusFilter, status_x, 40, status_width, 120);
+  move_swell_control(hwnd, kStatusFilter, status_x, 40, status_width, 20);
   const int apply_x = status_x + status_width + 8;
   move_swell_control(hwnd, kApplyFilter, apply_x, 40, 58, 20);
   move_swell_control(hwnd, kResetFilter, apply_x + 62, 40, 58, 20);
@@ -157,6 +159,15 @@ void layout_swell_manager(HWND hwnd)
   const int jump_width = std::max(70, width - jump_x - go_width - margin - 6);
   move_swell_control(hwnd, kJumpCueId, jump_x, 40, jump_width, 20);
   move_swell_control(hwnd, kJump, jump_x + jump_width + 6, 40, go_width, 20);
+
+  // Place the cue action row in the same pixel coordinates as the reflowed
+  // filters and table. Resource positions can be scaled by the host.
+  move_swell_control(hwnd, kNewCue, margin, 70, 82, 22);
+  move_swell_control(hwnd, kAddCue, margin + 88, 70, 82, 22);
+  move_swell_control(hwnd, kRemoveCue, margin + 176, 70, 96, 22);
+  move_swell_control(hwnd, kCueSync, margin + 284, 70, 180, 22);
+  move_swell_control(hwnd, kCueRefresh, margin + 470, 70, 120, 22);
+  move_swell_control(hwnd, kColumns, margin + 602, 70, 108, 22);
 
   move_swell_control(hwnd, kCueCharacterFilter, margin, 96, 118, 24);
   move_swell_control(hwnd, kCueRecord, margin + 124, 96, 140, 24);
@@ -171,7 +182,7 @@ void layout_swell_manager(HWND hwnd)
   const int details_y = identity_y - 32;
   const int rows_height = std::max(260, details_y - 4 - list_top);
 
-  move_swell_control(hwnd, kCueHeader, margin, 122, content_width, 14);
+  move_swell_control(hwnd, kCueHeader, margin, list_top - 16, content_width, 14);
   move_swell_control(hwnd, kRows, margin, list_top, content_width, rows_height);
   move_swell_control(hwnd, kDetails, margin, details_y, content_width, 20);
 
@@ -188,14 +199,14 @@ void layout_swell_manager(HWND hwnd)
                      std::max(160, width - split - 248), 20);
   const int type_x = std::max(split + 230, width - 180);
   move_swell_label(hwnd, "Type", type_x - 40, dialogue_y + 2, 40, 14);
-  move_swell_control(hwnd, kEditType, type_x, dialogue_y, 100, 80);
+  move_swell_control(hwnd, kEditType, type_x, dialogue_y, 100, 20);
 
   move_swell_label(hwnd, "Start", 16, action_y + 2, 50, 14);
   move_swell_control(hwnd, kEditStart, 70, action_y, 120, 20);
   move_swell_label(hwnd, "End", 200, action_y + 2, 40, 14);
   move_swell_control(hwnd, kEditEnd, 245, action_y, 120, 20);
   move_swell_label(hwnd, "Status", 380, action_y + 2, 50, 14);
-  move_swell_control(hwnd, kEditStatus, 435, action_y, 180, 80);
+  move_swell_control(hwnd, kEditStatus, 435, action_y, 180, 20);
   move_swell_control(hwnd, kApplyEdit, 630, action_y - 2, 100, 24);
 
   const int close_x = std::max(660, width - 106);
@@ -269,6 +280,8 @@ INT_PTR modeless_cue_manager_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM
     g_layout.capture_floating(hwnd);
     update_dock_button(hwnd);
     refresh_external_revision(hwnd);
+    update_timecode_cells(hwnd);
+    g_columns.update_width(hwnd, GetDlgItem(hwnd, kRows));
     if (g_controller) {
       g_hover.update(hwnd, GetDlgItem(hwnd, kRows), GetDlgItem(hwnd, kHoverPopup),
                      g_controller->view(), g_inline_editor.active(),
@@ -299,6 +312,15 @@ INT_PTR modeless_cue_manager_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM
     return 1;
   }
 
+  if (message == WM_COMMAND && LOWORD(wparam) == kColumns) {
+    g_columns.toggle();
+    layout_swell_manager(hwnd);
+    g_columns.update_width(hwnd, GetDlgItem(hwnd, kRows));
+    return 1;
+  }
+  if (message == WM_COMMAND && g_columns.command(hwnd, GetDlgItem(hwnd, kRows), LOWORD(wparam)))
+    return 1;
+
   if (message == WM_COMMAND && LOWORD(wparam) == kDockButton) {
     if (!g_layout.toggle(hwnd))
       MessageBox(hwnd, "REAPER could not change the Cue Manager's dock state.", "ReaADR Cue Manager", 0);
@@ -320,9 +342,13 @@ INT_PTR modeless_cue_manager_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM
     return 0;
   }
 
+  const std::string previous_tab = g_controller && message == WM_COMMAND
+    ? g_controller->view().active_tab : std::string{};
   const INT_PTR handled = cue_manager_proc(hwnd, message, wparam, lparam);
   if (message == WM_INITDIALOG || message == WM_COMMAND)
     sync_swell_tab_labels(hwnd);
+  if (message == WM_COMMAND && g_controller && previous_tab != g_controller->view().active_tab)
+    layout_swell_manager(hwnd);
   return handled;
 }
 
@@ -335,14 +361,14 @@ bool handle_cue_manager_key(const MSG& message)
     g_inline_editor.handle_key(window, GetDlgItem(window, kRows), message, *g_controller);
 }
 
-bool show_cue_manager(CueManagerController& controller, double frame_rate)
+bool show_cue_manager(CueManagerController& controller)
 {
   auto& lifecycle = cue_manager_lifecycle();
   if (lifecycle.is_open()) {
     HWND existing = reinterpret_cast<HWND>(lifecycle.window());
     if (existing && IsWindow(existing)) {
       g_controller = &controller;
-      g_frame_rate = frame_rate;
+      g_frame_rate = controller.display_frame_rate();
       controller.reload();
       refresh_rows(existing);
       apply_tab_visibility(existing, controller.view().active_tab);
@@ -358,7 +384,7 @@ bool show_cue_manager(CueManagerController& controller, double frame_rate)
   }
 
   g_controller = &controller;
-  g_frame_rate = frame_rate;
+  g_frame_rate = controller.display_frame_rate();
   HWND window = CreateDialogParam(
     nullptr, MAKEINTRESOURCE(kDialog), nullptr, modeless_cue_manager_proc, 0);
   if (!window) {

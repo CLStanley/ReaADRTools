@@ -146,7 +146,7 @@ private:
         return {table, cell.iItem, cell.iSubItem, text, true};
     }
 
-    if (view.preferences.tooltips && column.editable) {
+    if (view.canonical() && view.preferences.tooltips && column.editable) {
       const auto label = column.key == "line" ? std::string("dialogue") : column.label;
       return {table, cell.iItem, cell.iSubItem, "Double-click to edit " + label + ".", false};
     }

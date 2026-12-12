@@ -2840,6 +2840,7 @@ void test_manager_view_model()
   FakeCueManagerMutationService mutations(store);
   bool selection_overlay_succeeds = true;
   int selection_overlay_calls = 0;
+  double display_rate = 25.0;
   reaadr::ui::CueManagerController controller(
     service, mutations, store, fake_navigation_api(), {}, {}, [&](std::string* error) {
       ++selection_overlay_calls;
@@ -2848,7 +2849,12 @@ void test_manager_view_model()
             "overlay refresh observes synchronized manager and overlay selection");
       if (!selection_overlay_succeeds) *error = "Test overlay failure";
       return selection_overlay_succeeds;
-    });
+    }, nullptr, [&] { return display_rate; });
+  check(controller.display_frame_rate() == 25.0, "manager uses the current project display rate");
+  display_rate = 30.0;
+  check(controller.display_frame_rate() == 30.0, "manager observes a live project frame-rate change");
+  display_rate = 0.0;
+  check(controller.display_frame_rate() == 24.0, "manager falls back for an invalid display rate");
   check(controller.reload() && controller.selected_row() &&
           controller.selected_row()->cue_key == "A",
         "native Cue Manager controller restores the persisted row selection");
@@ -2894,7 +2900,9 @@ void test_manager_view_model()
   check(controller.reload(), "restore canonical selection fixture");
   const auto before_sort = store.values;
   check(controller.sort_by("character") && controller.view().cues.rows.front().cue_key == "A" &&
+          controller.column_heading(reaadr::core::cue_manager_columns()[1]) == "Character ^" &&
           controller.sort_by("character") && controller.view().cues.rows.front().cue_key == "B" &&
+          controller.column_heading(reaadr::core::cue_manager_columns()[1]) == "Character v" &&
           controller.selected_row()->cue_key == "A",
         "native table header sorting toggles direction without changing cue selection");
   check(!controller.sort_by("invalid") && store.values == before_sort,
@@ -2967,8 +2975,8 @@ void test_manager_view_model()
   new_cue.dialogue = "Added inline";
   std::string add_error;
   check(controller.add_cue(new_cue, add_error) && controller.view().cues.rows.size() == 3 &&
-          controller.selected_row() && controller.selected_row()->cue_key == "C",
-        "native Cue Manager controller reveals and selects a newly added cue");
+          controller.selected_row() && controller.selected_row()->cue_key == "C" && navigation_cursor_position == 5.0,
+        "native Cue Manager reveals, selects, and jumps to the newly added cue");
   std::string remove_error;
   check(controller.remove_selected(remove_error) && controller.view().cues.rows.size() == 2 &&
           controller.selected_row() && controller.selected_row()->cue_key == "2",
@@ -3012,6 +3020,62 @@ void test_manager_view_model()
           !cell_error.empty() && store.values == after_edit,
         "an inline draft cannot overwrite cues after another edit changed the session revision");
 
+}
+
+void test_legacy_cue_manager_preview()
+{
+  FakeProjectStateStore store;
+  int snapshots = 0;
+  std::vector<reaadr::core::ProjectMarkerCueSource> sources = {
+    {9, false, 12.0, 0.0, "A marker"},
+    {5, true, 4.0, 6.0, "A region"},
+  };
+  reaadr::reaper::ManagerViewApplicationService service(
+    store, nullptr, [&] {
+      ++snapshots;
+      return reaadr::reaper::MarkerSnapshotResult{sources, {}};
+    });
+  FakeCueManagerMutationService mutations(store);
+  reaadr::ui::CueManagerController controller(service, mutations, store, fake_navigation_api());
+
+  check(controller.reload() && controller.view().source == reaadr::core::CueManagerSource::regions &&
+          controller.view().cues.rows.size() == 1 && controller.selected_row()->cue_key == "5",
+        "missing session previews the project regions ahead of any markers");
+  std::string error;
+  check(controller.navigate_to_id("5", error) && navigation_cursor_position == 4.0 &&
+          store.values.empty(), "legacy navigation moves the cursor without persisting selection");
+  check(!controller.edit_cell("5", "0", "line", "Edit", error) &&
+          !controller.edit_selected({}, error) && !controller.add_cue({}, error) &&
+          !controller.remove_selected(error) && store.values.empty(),
+        "legacy preview write operations require a canonical session");
+
+  bool changed = false;
+  check(controller.reload_if_project_changed(changed) && !changed && snapshots == 2,
+        "preview polling leaves an unchanged snapshot on screen");
+  sources.pop_back();
+  check(controller.reload_if_project_changed(changed) && changed &&
+          controller.view().source == reaadr::core::CueManagerSource::markers &&
+          controller.selected_row()->cue_key == "9" && controller.navigate_next() &&
+          navigation_cursor_position == 12.0 && store.values.empty(),
+        "the open view falls back to markers when regions are removed");
+  sources.clear();
+  check(controller.reload_if_project_changed(changed) && changed &&
+          controller.view().source == reaadr::core::CueManagerSource::empty &&
+          controller.view().cues.rows.empty(),
+        "an empty project still opens the read-only Manager");
+
+  sources.push_back({5, true, 4.0, 6.0, "A region"});
+  reaadr::core::SessionModel empty_session;
+  empty_session.session["session_id"] = "intentional-empty-session";
+  store.values["ReaADRTools:adr_session_model_v1"] = reaadr::core::serialize_session_model(empty_session);
+  store.values["ReaADRTools:session_revision"] = "1";
+  const int before_canonical = snapshots;
+  check(controller.reload_if_project_changed(changed) && changed && controller.view().canonical() &&
+          controller.view().cues.rows.empty() && snapshots == before_canonical,
+        "an intentionally empty canonical session takes precedence over legacy sources");
+  store.values["ReaADRTools:adr_session_model_v1"] = "invalid";
+  check(!controller.reload() && snapshots == before_canonical,
+        "an invalid canonical model surfaces its error without preview fallback");
 }
 
 void test_manager_navigation()
@@ -4345,6 +4409,7 @@ int main()
   test_overlay_settings_and_eel();
   test_manager_preferences();
   test_manager_view_model();
+  test_legacy_cue_manager_preview();
   test_manager_navigation();
   test_cue_manager_docker_selection();
   test_cue_manager_ui_contract();

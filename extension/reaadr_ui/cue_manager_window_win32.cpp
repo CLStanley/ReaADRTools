@@ -9,6 +9,7 @@
 #include "cue_manager_window.hpp"
 #include "cue_manager_inline_editor.hpp"
 #include "cue_manager_hover.hpp"
+#include "cue_manager_columns.hpp"
 #include "cue_manager_window_layout.hpp"
 #include "cue_manager_ui_contract.hpp"
 #include "cue_manager_lifecycle.hpp"
@@ -87,6 +88,7 @@ void edit_overlay_settings(HWND hwnd);
 constexpr int kInlineEdit = 48346, kHoverPopup = 48347, kDockButton = 48348;
 CueManagerWindowLayout g_layout(kMinWindowWidth, kMinWindowHeight);
 CueManagerHover g_hover;
+CueManagerColumns g_columns;
 CueManagerInlineEditor g_inline_editor;
 CueManagerController* g_controller = nullptr;
 double g_frame_rate = 24.0;
@@ -115,7 +117,8 @@ void layout_window_controls(HWND hwnd)
   const int width = client.right - client.left;
   const int height = client.bottom - client.top;
   constexpr int margin = 16;
-  constexpr int list_top = 116;
+  const int list_top = g_columns.expanded() ? 144 : 116;
+  g_columns.layout(hwnd, kColumns, 112, width);
   const int content_width = (std::max)(1, width - margin * 2);
   const int action_y = height - 43;
   const int dialogue_y = action_y - 30;
@@ -197,14 +200,48 @@ void update_details(HWND hwnd)
 {
   const auto* row = g_controller ? g_controller->selected_row() : nullptr;
   const std::string text = row ? "Selected: " + row->cue_key + " | " + row->character + " | " + row->status + " | " + row->dialogue : "Selected: (none)";
-  set_text(hwnd, kDetails, text); populate_editor(hwnd);
+  set_text(hwnd, kDetails, g_controller && !g_controller->view().canonical()
+    ? g_controller->preview_message() : text);
+  populate_editor(hwnd);
+}
+
+void update_timecode_cells(HWND hwnd)
+{
+  if (!g_controller) return;
+  const double rate = g_controller->display_frame_rate();
+  if (rate == g_frame_rate) return;
+  g_frame_rate = rate;
+  const auto& rows = g_controller->view().cues.rows;
+  HWND table = GetDlgItem(hwnd, kRows);
+  for (std::size_t i = 0; i < rows.size(); ++i) {
+    const std::string times[] = {display_timecode(rows[i].start_time), display_timecode(rows[i].end_time)};
+    for (int column = 0; column < 2; ++column) {
+      auto text = win32::utf8_to_wide(times[column]);
+      ListView_SetItemTextW(table, static_cast<int>(i), column + 2, text.data());
+    }
+  }
 }
 
 void refresh_rows(HWND hwnd)
 {
   if (!g_controller) return; HWND table = control(hwnd, kRows); if (!table) return;
+  const bool editable = g_controller->view().canonical();
+  for (const int id : {kNewCue, kAddCue, kRemoveCue, kSync, kRefresh, kRecord, kCueInfo,
+                       kCharacterFilter, kClearCharacterCues, kApplyEdit, kEditCueId, kEditCharacter,
+                       kEditStart, kEditEnd, kEditStatus, kEditType, kEditDialogue, kEditNotes})
+    EnableWindow(control(hwnd, id), editable);
   g_hover.dismiss(control(hwnd, kHoverPopup));
-  g_refreshing_rows = true; ListView_DeleteAllItems(table); const auto& rows = g_controller->view().cues.rows; int selected = -1;
+  g_refreshing_rows = true; ListView_DeleteAllItems(table);
+  g_frame_rate = g_controller->display_frame_rate();
+  const auto& headings = core::cue_manager_columns();
+  for (std::size_t i = 0; i < headings.size(); ++i) {
+    auto title = win32::utf8_to_wide(g_controller->column_heading(headings[i]));
+    LVCOLUMNW heading{};
+    heading.mask = LVCF_TEXT;
+    heading.pszText = title.data();
+    SendMessageW(table, LVM_SETCOLUMNW, i, reinterpret_cast<LPARAM>(&heading));
+  }
+ const auto& rows = g_controller->view().cues.rows; int selected = -1;
   for (std::size_t index = 0; index < rows.size(); ++index) {
     const auto& row = rows[index];
     const std::array<std::string, 8> cells = {row.cue_key, row.character, display_timecode(row.start_time), display_timecode(row.end_time), row.status, row.cue_type, row.dialogue, row.notes};
@@ -738,7 +775,7 @@ void create_window_controls(HWND hwnd)
   create_child(hwnd, L"BUTTON", L"Character Filter", BS_PUSHBUTTON | WS_TABSTOP, 240, 80, 110, 26, kCharacterFilter); create_child(hwnd, L"BUTTON", L"Refresh Session", BS_PUSHBUTTON | WS_TABSTOP, 356, 80, 112, 26, kRefresh);
   create_child(hwnd, L"BUTTON", L"Update From Regions", BS_PUSHBUTTON | WS_TABSTOP, 474, 80, 138, 26, kSync); create_child(hwnd, L"BUTTON", L"New Cue", BS_PUSHBUTTON | WS_TABSTOP, 624, 80, 74, 26, kNewCue);
   create_child(hwnd, L"BUTTON", L"Add Cue", BS_PUSHBUTTON | WS_TABSTOP, 704, 80, 74, 26, kAddCue); create_child(hwnd, L"BUTTON", L"Remove Cue", BS_PUSHBUTTON | WS_TABSTOP, 784, 80, 88, 26, kRemoveCue);
-  create_child(hwnd, L"BUTTON", L"Columns", BS_PUSHBUTTON | WS_TABSTOP, 878, 80, 82, 26, kColumns);
+  create_child(hwnd, L"BUTTON", L"Columns", BS_PUSHBUTTON | WS_TABSTOP, 878, 80, 86, 26, kColumns);
   create_child(hwnd, L"BUTTON", L"Clear Character Cues", BS_PUSHBUTTON | WS_TABSTOP, 966, 80, 124, 26, kClearCharacterCues);
   create_child(hwnd, WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_BORDER | WS_TABSTOP, 16, 116, 1040, 452, kRows);
   HWND table = control(hwnd, kRows); ListView_SetExtendedListViewStyleEx(table, 0, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
@@ -759,48 +796,17 @@ void create_window_controls(HWND hwnd)
   create_child(hwnd, L"STATIC", L"Start", 0, 16, 674, 42, 18, kLabelStart); create_child(hwnd, L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, 62, 670, 126, 24, kEditStart);
   create_child(hwnd, L"STATIC", L"End", 0, 198, 674, 34, 18, kLabelEnd); create_child(hwnd, L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, 236, 670, 126, 24, kEditEnd);
   create_child(hwnd, L"BUTTON", L"Apply Edit", BS_PUSHBUTTON | WS_TABSTOP, 376, 668, 94, 28, kApplyEdit); create_child(hwnd, L"BUTTON", L"Previous", BS_PUSHBUTTON | WS_TABSTOP, 708, 668, 84, 28, kPrevious); create_child(hwnd, L"BUTTON", L"Next", BS_PUSHBUTTON | WS_TABSTOP, 798, 668, 74, 28, kNext); create_child(hwnd, L"BUTTON", L"Close", BS_DEFPUSHBUTTON | WS_TABSTOP, 976, 668, 80, 28, kClose);
+  create_child(hwnd, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP,
+               0, 0, 1, 1, CueManagerColumns::kChoice);
+  create_child(hwnd, L"BUTTON", L"-", BS_PUSHBUTTON, 0, 0, 1, 1, CueManagerColumns::kLess);
+  create_child(hwnd, L"STATIC", L"", 0, 0, 0, 1, 1, CueManagerColumns::kWidth);
+  create_child(hwnd, L"BUTTON", L"+", BS_PUSHBUTTON, 0, 0, 1, 1, CueManagerColumns::kMore);
+  create_child(hwnd, L"BUTTON", L"Reset Columns", BS_PUSHBUTTON, 0, 0, 1, 1, CueManagerColumns::kReset);
+  g_columns.initialize(hwnd);
   SendDlgItemMessageW(hwnd, kStatus, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Any"));
   for (const auto& status : core::cue_manager_status_choices()) { const std::wstring wide = win32::utf8_to_wide(status); SendDlgItemMessageW(hwnd, kStatus, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(wide.c_str())); SendDlgItemMessageW(hwnd, kEditStatus, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(wide.c_str())); }
   for (const auto& type : core::cue_manager_type_choices()) { const std::wstring wide = win32::utf8_to_wide(type); SendDlgItemMessageW(hwnd, kEditType, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(wide.c_str())); }
   SetDlgItemTextW(hwnd, kStatus, L"Any");
-}
-
-void show_column_widths(HWND hwnd)
-{
-  HWND table = control(hwnd, kRows);
-  if (!table) return;
-  const auto& columns = core::cue_manager_columns();
-  HMENU menu = CreatePopupMenu();
-  if (!menu) return;
-  constexpr UINT kReset = 49000;
-  AppendMenuW(menu, MF_STRING, kReset, L"Reset all columns");
-  AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-  for (std::size_t index = 0; index < columns.size(); ++index) {
-    const std::wstring label = win32::utf8_to_wide(columns[index].label);
-    HMENU submenu = CreatePopupMenu();
-    AppendMenuW(submenu, MF_STRING, 49100 + static_cast<UINT>(index), L"Narrower");
-    AppendMenuW(submenu, MF_STRING, 49200 + static_cast<UINT>(index), L"Wider");
-    const std::wstring title = label + L" (" + std::to_wstring(ListView_GetColumnWidth(table, static_cast<int>(index))) + L")";
-    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(submenu), title.c_str());
-  }
-  RECT anchor{};
-  HWND button = control(hwnd, kColumns);
-  if (button) GetWindowRect(button, &anchor); else GetWindowRect(hwnd, &anchor);
-  const UINT choice = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RIGHTBUTTON,
-                                     anchor.left, anchor.bottom, 0, hwnd, nullptr);
-  DestroyMenu(menu);
-  if (choice == kReset) {
-    for (std::size_t index = 0; index < columns.size(); ++index)
-      ListView_SetColumnWidth(table, static_cast<int>(index), columns[index].width);
-  } else if (choice >= 49100 && choice < 49100 + columns.size()) {
-    const int index = static_cast<int>(choice - 49100);
-    ListView_SetColumnWidth(table, index,
-      core::adjust_cue_manager_column_width(ListView_GetColumnWidth(table, index), false));
-  } else if (choice >= 49200 && choice < 49200 + columns.size()) {
-    const int index = static_cast<int>(choice - 49200);
-    ListView_SetColumnWidth(table, index,
-      core::adjust_cue_manager_column_width(ListView_GetColumnWidth(table, index), true));
-  }
 }
 
 void apply_table_filters(HWND hwnd)
@@ -846,6 +852,8 @@ LRESULT CALLBACK cue_manager_wnd_proc(HWND hwnd, UINT message, WPARAM wparam, LP
         g_layout.capture_floating(hwnd);
         update_dock_button(hwnd);
         poll_external_changes(hwnd);
+        update_timecode_cells(hwnd);
+        g_columns.update_width(hwnd, control(hwnd, kRows));
         if (g_controller) {
           g_hover.update(hwnd, control(hwnd, kRows), control(hwnd, kHoverPopup),
                          g_controller->view(), g_inline_editor.active(),
@@ -871,7 +879,7 @@ LRESULT CALLBACK cue_manager_wnd_proc(HWND hwnd, UINT message, WPARAM wparam, LP
         else { refresh_rows(hwnd); show_error(hwnd); }
         return 0;
       }
-      if (header->code == NM_DBLCLK) {
+      if (header->code == NM_DBLCLK && g_controller->view().canonical()) {
         if (g_inline_editor.active()) { finish_inline_edit(hwnd); return 0; }
         const auto* cell = reinterpret_cast<const NMITEMACTIVATE*>(lparam);
         std::string error;
@@ -906,17 +914,19 @@ LRESULT CALLBACK cue_manager_wnd_proc(HWND hwnd, UINT message, WPARAM wparam, LP
         layout_window_controls(hwnd);
         return 0;
       }
+      if (g_columns.command(hwnd, control(hwnd, kRows), command)) return 0;
       if (command == kModuleCues) { reload_and_refresh(hwnd); return 0; }
       if (command == kModuleImport) { show_import_tools(hwnd); return 0; }
       if (command == kModuleSession) { show_session_tools(hwnd); return 0; } if (command == kModuleReports) { show_reports_tools(hwnd); return 0; } if (command == kModuleOverlay) { show_overlay_tools(hwnd); return 0; }
       if (command == kModulePreferences) { show_preferences_tools(hwnd); return 0; }
-      if (command == kModuleHelp) { show_help(hwnd); return 0; } if (command == kColumns) { show_column_widths(hwnd); return 0; } if (command == kJump) { jump_to_cue(hwnd); return 0; } if (command == kApplyFilter) { apply_table_filters(hwnd); return 0; }
+      if (command == kModuleHelp) { show_help(hwnd); return 0; } if (command == kColumns) { g_columns.toggle(); layout_window_controls(hwnd); g_columns.update_width(hwnd, control(hwnd, kRows)); return 0; } if (command == kJump) { jump_to_cue(hwnd); return 0; } if (command == kApplyFilter) { apply_table_filters(hwnd); return 0; }
       if (command == kResetFilter) { SetDlgItemTextW(hwnd, kSearch, L""); SetDlgItemTextW(hwnd, kCharacter, L""); SetDlgItemTextW(hwnd, kStatus, L"Any"); if (g_controller && g_controller->set_filters({}, {}, {})) refresh_rows(hwnd); return 0; }
       if (command == kCharacterFilter) { show_character_filter_tools(hwnd); return 0; }
       if (command == kClearCharacterCues) { clear_character_cues(hwnd); return 0; }
       if (command == kRecord || command == kCueInfo || command == kRefresh || command == kSync) { if (!g_controller) return 0; const char* action = command == kRecord ? "record_cue" : command == kCueInfo ? "cue_info" : command == kRefresh ? "refresh_session" : "sync_regions"; g_controller->trigger_action(action); if (!g_controller->view().error.empty()) show_error(hwnd); else reload_and_refresh(hwnd); return 0; }
       if (command == kNewCue) { populate_new_cue(hwnd); return 0; } if (command == kAddCue) { add_cue(hwnd); return 0; }
-      if (command == kRemoveCue) { const auto* row = g_controller ? g_controller->selected_row() : nullptr; if (!row) { MessageBoxW(hwnd, L"Select a cue before removing it.", L"ReaADR Cue Manager", MB_OK | MB_ICONINFORMATION); return 0; } const std::string prompt = "Remove cue " + row->cue_key + " (" + row->character + ")?"; if (win32::message_box_utf8(hwnd, prompt, "ReaADR Cue Manager", MB_YESNO | MB_ICONWARNING) == IDYES) { std::string error; if (g_controller->remove_selected(error)) refresh_rows(hwnd); else if (!error.empty()) win32::message_box_utf8(hwnd, error, "ReaADR Cue Manager", MB_OK | MB_ICONERROR); } return 0; }
+      if (command == kRemoveCue) { const auto* row = g_controller ? g_controller->selected_row() : nullptr; if (!row) { MessageBoxW(hwnd, L"Select a cue before removing it.", L"ReaADR Cue Manager", MB_OK | MB_ICONINFORMATION); return 0; } const std::string prompt = "Remove cue " + row->cue_key + " (" + row->character +
+        ")?\n\nRemaining cues will be renumbered and cue regions and audio will be rebuilt."; if (win32::message_box_utf8(hwnd, prompt, "ReaADR Cue Manager", MB_YESNO | MB_ICONWARNING) == IDYES) { std::string error; if (g_controller->remove_selected(error)) refresh_rows(hwnd); else if (!error.empty()) win32::message_box_utf8(hwnd, error, "ReaADR Cue Manager", MB_OK | MB_ICONERROR); } return 0; }
       if (command == kApplyEdit) { apply_edit(hwnd); return 0; }
       if (command == kPrevious || command == kNext) { if (g_controller) { const bool moved = command == kNext ? g_controller->navigate_next() : g_controller->navigate_previous(); if (moved) refresh_rows(hwnd); else show_error(hwnd); } return 0; }
       if (command == kClose || command == IDCANCEL) { close_manager_window(hwnd); return 0; }
@@ -937,14 +947,14 @@ bool handle_cue_manager_key(const MSG& message)
     g_inline_editor.handle_key(window, control(window, kRows), message, *g_controller);
 }
 
-bool show_cue_manager(CueManagerController& controller, double frame_rate)
+bool show_cue_manager(CueManagerController& controller)
 {
   auto& lifecycle = cue_manager_lifecycle();
   if (lifecycle.is_open()) { HWND existing = reinterpret_cast<HWND>(lifecycle.window()); if (existing && IsWindow(existing)) { PostMessageW(existing, kRefreshExistingWindow, 0, 0); ShowWindow(existing, SW_SHOW); reaper::activate_docked_window(existing); SetForegroundWindow(existing); return true; } lifecycle.closed(lifecycle.window()); }
   INITCOMMONCONTROLSEX common_controls{sizeof(INITCOMMONCONTROLSEX), ICC_LISTVIEW_CLASSES}; InitCommonControlsEx(&common_controls);
   HINSTANCE instance = GetModuleHandleW(nullptr); WNDCLASSW window_class{}; window_class.lpfnWndProc = cue_manager_wnd_proc; window_class.hInstance = instance; window_class.hCursor = LoadCursor(nullptr, IDC_ARROW); window_class.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1); window_class.lpszClassName = kWindowClass;
   if (!RegisterClassW(&window_class) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return false;
-  g_controller = &controller; g_frame_rate = frame_rate; HWND owner = GetForegroundWindow();
+  g_controller = &controller; g_frame_rate = controller.display_frame_rate(); HWND owner = GetForegroundWindow();
   HWND window = CreateWindowExW(0, kWindowClass, kWindowTitleW, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_THICKFRAME, CW_USEDEFAULT, CW_USEDEFAULT, kMinWindowWidth, kMinWindowHeight, owner, nullptr, instance, nullptr);
   if (!window) { g_controller = nullptr; return false; }
   if (!lifecycle.begin_open(window_handle(window))) { DestroyWindow(window); g_controller = nullptr; return false; }

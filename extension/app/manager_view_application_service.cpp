@@ -9,18 +9,46 @@
 
 namespace reaadr::reaper {
 
+bool ManagerViewApplicationService::preview_changed() const
+{
+  if (!preview_) return false;
+  // Scripted marker edits can leave REAPER's project change count unchanged.
+  const auto snapshot = preview_();
+  return !snapshot || snapshot.sources != preview_sources_;
+}
+
 ManagerViewLoadResult ManagerViewApplicationService::load(
   const core::CueManagerViewOptions& options, const std::string& requested_tab) const
 {
   ManagerViewLoadResult result;
   core::SessionModelRepository sessions(project_state_);
   const auto session = sessions.load();
-  if (!session) { result.error = core::session_load_error_message(session); return result; }
+  if (!session && (session.error != core::SessionLoadError::missing || !preview_)) {
+    result.error = core::session_load_error_message(session);
+    return result;
+  }
   core::ManagerPreferencesRepository preferences(project_state_, global_state_);
   const auto loaded_preferences = preferences.load();
   if (!loaded_preferences) { result.error = loaded_preferences.error; return result; }
   const auto revision = sessions.revision();
   if (!revision) { result.error = revision.error; return result; }
+  if (!session) {
+    auto snapshot = preview_();
+    if (!snapshot) { result.error = snapshot.error; return result; }
+    auto preview = core::build_legacy_cue_preview(snapshot.sources);
+    // Reuse the table projection with a temporary model. The preview has no
+    // repository writer and never supplies input to a canonical mutation.
+    core::SessionModel projection;
+    projection.session["session_id"] = "project-marker-preview";
+    projection.cues = std::move(preview.cues);
+    result.view = core::build_manager_view_model(
+      projection, loaded_preferences.preferences, options, std::to_string(revision.revision), requested_tab);
+    result.view.source = preview.source;
+    preview_sources_ = std::move(snapshot.sources);
+    result.error = result.view.error;
+    return result;
+  }
+
   core::CueManagerViewOptions effective_options = options;
   core::CueSelectionRepository selections(project_state_);
   const auto selection = selections.load();

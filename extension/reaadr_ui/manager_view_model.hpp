@@ -3,6 +3,7 @@
 #include "reaadr_core/cue_manager_model.hpp"
 #include "reaadr_core/manager_preferences.hpp"
 #include "manager_navigation.hpp"
+#include "reaadr_core/marker_cue_generation.hpp"
 
 namespace reaadr::core {
 
@@ -18,6 +19,8 @@ struct ManagerViewModel {
   std::string error;
   std::string character_filter_selection;
   std::string persisted_selection;
+  CueManagerSource source = CueManagerSource::session;
+  bool canonical() const { return source == CueManagerSource::session; }
   explicit operator bool() const { return error.empty() && static_cast<bool>(cues); }
 };
 

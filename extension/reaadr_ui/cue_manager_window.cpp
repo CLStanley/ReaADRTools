@@ -18,6 +18,7 @@
 #endif
 #include "cue_manager_inline_editor.hpp"
 #include "cue_manager_hover.hpp"
+#include "cue_manager_columns.hpp"
 
 #include <algorithm>
 #include <string>
@@ -29,8 +30,7 @@
 namespace reaadr::ui {
 namespace {
 constexpr int kDialog = 48001;
-constexpr int kColumnsDialog = 48107, kColumns = 48108, kColumnsReset = 48109;
-constexpr int kColumnValue = 48110, kColumnDecrease = 48120, kColumnIncrease = 48130;
+constexpr int kColumns = 48108;
 constexpr int kRows = 48002;
 constexpr int kCueHeader = 48058;
 constexpr int kDetails = 48003;
@@ -85,6 +85,7 @@ constexpr int kReportsMetadata = 48104;
 constexpr int kCueRefresh = 48105, kCueSync = 48106, kCueRecord = 48143, kCueInfo = 48144;
 constexpr int kInlineEdit = 48147, kCueCharacterFilter = 48146, kHoverPopup = 48148, kDockButton = 48149;
 CueManagerHover g_hover;
+CueManagerColumns g_columns;
 CueManagerInlineEditor g_inline_editor;
 CueManagerController* g_controller = nullptr;
 // List notifications during rebuilding must not overwrite the canonical selection.
@@ -144,13 +145,46 @@ void update_details(HWND hwnd, int index)
   update_editor(hwnd);
 }
 
+void update_timecode_cells(HWND hwnd)
+{
+  if (!g_controller) return;
+  const double rate = g_controller->display_frame_rate();
+  if (rate == g_frame_rate) return;
+  g_frame_rate = rate;
+  const auto& rows = g_controller->view().cues.rows;
+  HWND table = GetDlgItem(hwnd, kRows);
+  for (std::size_t i = 0; i < rows.size(); ++i) {
+    const std::string times[] = {display_timecode(rows[i].start_time), display_timecode(rows[i].end_time)};
+    for (int column = 0; column < 2; ++column) {
+      ListView_SetItemText(table, static_cast<int>(i), column + 2, const_cast<char*>(times[column].c_str()));
+    }
+  }
+}
+
 void refresh_rows(HWND hwnd)
 {
   if (!g_controller) return;
+  const bool editable = g_controller->view().canonical();
+  for (const int id : {kNewCue, kAddCue, kRemoveCue, kCueSync, kCueRefresh, kCueRecord,
+                       kCueInfo, kCueCharacterFilter, kSessionRefresh, kSessionSync, kSessionClear,
+                       kSessionFilter, kApplyEdit, kEditCueId, kEditCharacter,
+                       kEditStart, kEditEnd, kEditStatus, kEditType, kEditDialogue, kEditNotes})
+    EnableWindow(GetDlgItem(hwnd, id), editable);
+  SetDlgItemText(hwnd, kCueHeader, editable ? "Cues" : g_controller->preview_message());
   g_hover.dismiss(GetDlgItem(hwnd, kHoverPopup));
   g_refreshing_rows = true;
   const HWND table = GetDlgItem(hwnd, kRows);
   ListView_DeleteAllItems(table);
+  g_frame_rate = g_controller->display_frame_rate();
+  const auto& headings = core::cue_manager_columns();
+  for (std::size_t i = 0; i < headings.size(); ++i) {
+    auto title = g_controller->column_heading(headings[i]);
+    LVCOLUMN heading{};
+    heading.mask = LVCF_TEXT;
+    heading.pszText = title.data();
+    ListView_SetColumn(table, static_cast<int>(i), &heading);
+  }
+
   const auto& view = g_controller->view();
   int selected = -1;
   for (std::size_t i = 0; i < view.cues.rows.size(); ++i) {
@@ -344,48 +378,12 @@ const char* overlay_key_for_control(int id)
 }
 
 #ifndef _WIN32
-// The child edits its parent table directly; no session or preference writes are
-// needed because Lua likewise keeps these widths only for the current window.
-INT_PTR columns_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
-{
-  if (message == WM_INITDIALOG)
-    SetWindowLong(hwnd, GWL_USERDATA, lparam);
-  const HWND table = reinterpret_cast<HWND>(GetWindowLong(hwnd, GWL_USERDATA));
-  if (!table) return 0;
-  if (message == WM_COMMAND && (LOWORD(wparam) == IDCANCEL || LOWORD(wparam) == IDOK)) {
-    EndDialog(hwnd, 0);
-    return 1;
-  }
-  const int command = LOWORD(wparam);
-  const bool decrease = command >= kColumnDecrease && command < kColumnDecrease + 8;
-  const bool increase = command >= kColumnIncrease && command < kColumnIncrease + 8;
-  if (message == WM_COMMAND && (decrease || increase)) {
-    const int index = command - (increase ? kColumnIncrease : kColumnDecrease);
-    ListView_SetColumnWidth(table, index,
-      core::adjust_cue_manager_column_width(ListView_GetColumnWidth(table, index), increase));
-  }
-  if (message == WM_COMMAND && command == kColumnsReset) {
-    const auto& columns = core::cue_manager_columns();
-    for (std::size_t i = 0; i < columns.size(); ++i)
-      ListView_SetColumnWidth(table, static_cast<int>(i), columns[i].width);
-  }
-  if (message == WM_INITDIALOG || (message == WM_COMMAND &&
-      (decrease || increase || command == kColumnsReset))) {
-    for (int i = 0; i < 8; ++i) {
-      const auto width = std::to_string(ListView_GetColumnWidth(table, i));
-      SetDlgItemText(hwnd, kColumnValue + i, width.c_str());
-    }
-    return 1;
-  }
-  return 0;
-}
-#endif
-
-#ifndef _WIN32
 INT_PTR cue_manager_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
 {
   if (message == WM_INITDIALOG) {
     g_window = hwnd;
+    g_columns.initialize(hwnd);
+    g_columns.layout(hwnd, kColumns, 122, 1180);
     const HWND table = GetDlgItem(hwnd, kRows);
     ShowWindow(GetDlgItem(hwnd, kInlineEdit), SW_HIDE);
     ShowWindow(GetDlgItem(hwnd, kHoverPopup), SW_HIDE);
@@ -455,11 +453,6 @@ INT_PTR cue_manager_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
     g_controller = nullptr;
     return 1;
   }
-  if (message == WM_COMMAND && LOWORD(wparam) == kColumns) {
-    DialogBoxParam(nullptr, MAKEINTRESOURCE(kColumnsDialog), hwnd, columns_proc,
-                   reinterpret_cast<LPARAM>(GetDlgItem(hwnd, kRows)));
-    return 1;
-  }
   if (message == WM_NOTIFY && g_controller && !g_refreshing_rows) {
     const auto* header = reinterpret_cast<const NMHDR*>(lparam);
     if (header && header->idFrom == kRows) {
@@ -488,7 +481,7 @@ INT_PTR cue_manager_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
           refresh_rows(hwnd);
           if (!error.empty()) MessageBox(hwnd, error.c_str(), "ReaADR Cue Manager", 0);
         }
-      } else if (header->code == NM_DBLCLK) {
+      } else if (header->code == NM_DBLCLK && g_controller->view().canonical()) {
         if (g_inline_editor.active()) { finish_inline_edit(hwnd); return 0; }
         std::string error;
         if (g_inline_editor.begin(hwnd, GetDlgItem(hwnd, kRows), GetDlgItem(hwnd, kInlineEdit),
@@ -841,7 +834,7 @@ INT_PTR cue_manager_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
       return 1;
     }
     const std::string prompt = "Remove cue " + row->cue_key + " (" + row->character +
-      ")? Remaining cues will be renumbered and cue regions/audio will be rebuilt.";
+      ")?\n\nRemaining cues will be renumbered and cue regions and audio will be rebuilt.";
     if (MessageBox(hwnd, prompt.c_str(), "ReaADR Cue Manager", MB_YESNO | MB_ICONWARNING) == IDYES) {
       std::string error;
       if (g_controller->remove_selected(error)) refresh_rows(hwnd);
@@ -998,7 +991,12 @@ BEGIN
   PUSHBUTTON "Remove Cue", kRemoveCue, 192, 70, 96, 20
   PUSHBUTTON "Update Cues From Regions", kCueSync, 300, 70, 180, 20
   PUSHBUTTON "Refresh Session", kCueRefresh, 486, 70, 120, 20
-  PUSHBUTTON "Columns", kColumns, 618, 70, 84, 20
+  PUSHBUTTON "Columns", kColumns, 618, 70, 100, 20
+  COMBOBOX CueManagerColumns::kChoice, 0, 0, 1, 1, CBS_DROPDOWNLIST | WS_VSCROLL
+  PUSHBUTTON "-", CueManagerColumns::kLess, 0, 0, 1, 1
+  LTEXT "", CueManagerColumns::kWidth, 0, 0, 1, 1
+  PUSHBUTTON "+", CueManagerColumns::kMore, 0, 0, 1, 1
+  PUSHBUTTON "Reset Columns", CueManagerColumns::kReset, 0, 0, 1, 1
   EDITTEXT kDetails, 16, 696, 1010, 20, ES_AUTOHSCROLL | ES_READONLY
   LTEXT "Cue ID", -1, 16, 730, 50, 14
   EDITTEXT kEditCueId, 70, 728, 120, 20, ES_AUTOHSCROLL
@@ -1027,53 +1025,13 @@ BEGIN
 END
 SWELL_DEFINE_DIALOG_RESOURCE_END2(kDialog)
 
-SWELL_DEFINE_DIALOG_RESOURCE_BEGIN2(kColumnsDialog, SWELL_DLG_WS_FLIPPED,
-  "ReaADR Column Widths", 340, 310)
-BEGIN
-  LTEXT "Column widths", -1, 16, 12, 210, 18
-  LTEXT "Cue", -1, 16, 43, 120, 18
-  PUSHBUTTON "-", kColumnDecrease + 0, 144, 40, 36, 22
-  LTEXT "", kColumnValue + 0, 192, 43, 50, 18
-  PUSHBUTTON "+", kColumnIncrease + 0, 260, 40, 36, 22
-  LTEXT "Character", -1, 16, 70, 120, 18
-  PUSHBUTTON "-", kColumnDecrease + 1, 144, 67, 36, 22
-  LTEXT "", kColumnValue + 1, 192, 70, 50, 18
-  PUSHBUTTON "+", kColumnIncrease + 1, 260, 67, 36, 22
-  LTEXT "Start SMPTE", -1, 16, 97, 120, 18
-  PUSHBUTTON "-", kColumnDecrease + 2, 144, 94, 36, 22
-  LTEXT "", kColumnValue + 2, 192, 97, 50, 18
-  PUSHBUTTON "+", kColumnIncrease + 2, 260, 94, 36, 22
-  LTEXT "End SMPTE", -1, 16, 124, 120, 18
-  PUSHBUTTON "-", kColumnDecrease + 3, 144, 121, 36, 22
-  LTEXT "", kColumnValue + 3, 192, 124, 50, 18
-  PUSHBUTTON "+", kColumnIncrease + 3, 260, 121, 36, 22
-  LTEXT "Status", -1, 16, 151, 120, 18
-  PUSHBUTTON "-", kColumnDecrease + 4, 144, 148, 36, 22
-  LTEXT "", kColumnValue + 4, 192, 151, 50, 18
-  PUSHBUTTON "+", kColumnIncrease + 4, 260, 148, 36, 22
-  LTEXT "Type", -1, 16, 178, 120, 18
-  PUSHBUTTON "-", kColumnDecrease + 5, 144, 175, 36, 22
-  LTEXT "", kColumnValue + 5, 192, 178, 50, 18
-  PUSHBUTTON "+", kColumnIncrease + 5, 260, 175, 36, 22
-  LTEXT "Line", -1, 16, 205, 120, 18
-  PUSHBUTTON "-", kColumnDecrease + 6, 144, 202, 36, 22
-  LTEXT "", kColumnValue + 6, 192, 205, 50, 18
-  PUSHBUTTON "+", kColumnIncrease + 6, 260, 202, 36, 22
-  LTEXT "Notes", -1, 16, 232, 120, 18
-  PUSHBUTTON "-", kColumnDecrease + 7, 144, 229, 36, 22
-  LTEXT "", kColumnValue + 7, 192, 232, 50, 18
-  PUSHBUTTON "+", kColumnIncrease + 7, 260, 229, 36, 22
-  PUSHBUTTON "Reset Columns", kColumnsReset, 16, 270, 124, 24
-  DEFPUSHBUTTON "Close", IDCANCEL, 236, 270, 76, 24
-END
-SWELL_DEFINE_DIALOG_RESOURCE_END2(kColumnsDialog)
 #endif
 }
 
-bool show_cue_manager(CueManagerController& controller, double frame_rate)
+bool show_cue_manager(CueManagerController& controller)
 {
 #ifndef _WIN32
-  g_frame_rate = frame_rate;
+  g_frame_rate = controller.display_frame_rate();
   if (g_window && IsWindow(g_window)) {
     ShowWindow(g_window, SW_SHOW);
     reaper::activate_docked_window(g_window);
@@ -1093,7 +1051,6 @@ bool show_cue_manager(CueManagerController& controller, double frame_rate)
   return true;
 #else
   (void)controller;
-  (void)frame_rate;
   return false;
 #endif
 }

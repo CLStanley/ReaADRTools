@@ -1,6 +1,7 @@
 #pragma once
 
 #include "manager_view_model.hpp"
+#include "cue_manager_ui_contract.hpp"
 #include "app/cue_manager_application_service.hpp"
 #include "app/manager_view_application_service.hpp"
 #include "reaadr_core/character_filter.hpp"
@@ -21,7 +22,8 @@ public:
                        std::function<void(const std::string&, bool, const std::string&, const std::string&)> trigger_import = {},
                        std::function<void(const std::string&)> trigger_action = {},
                        std::function<bool(std::string*)> refresh_overlay = {},
-                       core::GlobalStateStore* global_state = nullptr);
+                       core::GlobalStateStore* global_state = nullptr,
+                       std::function<double()> frame_rate = {});
   bool reload(bool opening = false);
   // Poll the session revision and the independently persisted UI state.
   bool reload_if_project_changed(bool& changed);
@@ -52,6 +54,8 @@ public:
                                       std::string& error);
 
   // Header clicks toggle direction while selection follows the canonical cue key.
+  double display_frame_rate() const;
+  std::string column_heading(const core::CueManagerColumn& column) const;
   bool sort_by(const std::string& key);
   bool select_index(int index, bool jump = false);
   bool toggle_transport() const;
@@ -66,6 +70,7 @@ public:
   bool add_cue(const core::CueManagerAddOptions& cue, std::string& error);
   bool remove_selected(std::string& error);
   const core::CueManagerRow* selected_row() const;
+  const char* preview_message() const;
   const core::ManagerViewModel& view() const { return view_; }
 
 private:
@@ -80,6 +85,7 @@ private:
   core::CueManagerViewOptions options_;
   core::ManagerViewModel view_;
   std::string selected_key_;
+  std::function<double()> frame_rate_;
   std::string requested_tab_ = "cues";
   std::function<void(const std::string&, bool, const std::string&, const std::string&)> trigger_import_;
   std::function<void(const std::string&)> trigger_action_;

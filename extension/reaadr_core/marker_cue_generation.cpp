@@ -4,6 +4,7 @@
 #include <iomanip>
 #include <regex>
 #include <sstream>
+#include <utility>
 
 namespace reaadr::core {
 namespace {
@@ -79,6 +80,19 @@ std::vector<Fields> build_cues_from_project_markers(
     cues.push_back(std::move(cue));
   }
   return cues;
+}
+
+LegacyCuePreview build_legacy_cue_preview(const std::vector<ProjectMarkerCueSource>& sources)
+{
+  MarkerCueGenerationOptions options;
+  options.include_markers = false;
+  options.flexible_export = true;
+  auto regions = build_cues_from_project_markers(sources, options);
+  if (!regions.empty()) return {CueManagerSource::regions, std::move(regions)};
+  options.include_markers = true;
+  options.include_regions = false;
+  auto markers = build_cues_from_project_markers(sources, options);
+  return {markers.empty() ? CueManagerSource::empty : CueManagerSource::markers, std::move(markers)};
 }
 
 } // namespace reaadr::core

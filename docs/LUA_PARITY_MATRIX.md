@@ -110,6 +110,19 @@ controls the launch mode independently of remembered geometry. The floating
 rectangle is retained while docked, and very narrow dockers keep the table
 and footer accessible while leaving the separate edit form for wider layouts.
 
+The cue table refreshes its SMPTE timing cells when REAPER's project frame rate
+changes. The active sort heading shows its direction, and the inline Columns
+panel adjusts or resets widths for the current window. Adding a cue jumps to
+its canonical start after the render commits. Both Remove confirmations
+describe renumbering and regeneration before the user confirms.
+
+With no canonical session, the Cue Manager can browse project regions and falls
+back to markers when no regions exist. These rows support filtering, sorting
+and cursor navigation without saving cue selection or changing project data.
+Session Tools offers explicit region adoption or marker cue generation before
+editing. An empty canonical session stays empty, and a damaged session reports
+its load error.
+
 ## Persistent Cue Manager host-action extraction
 
 Persistent Cue Manager and Import Action List orchestration now lives in

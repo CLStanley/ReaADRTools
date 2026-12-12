@@ -16,7 +16,7 @@ namespace reaadr::ui {
 
 bool handle_cue_manager_key(const MSG& message);
 
-bool show_cue_manager(CueManagerController& controller, double frame_rate = 24.0);
+bool show_cue_manager(CueManagerController& controller);
 
 // Requests a synchronous close for the persistent native Manager window. Both
 // Win32 and SWELL presentations participate in CueManagerLifecycle, so callers

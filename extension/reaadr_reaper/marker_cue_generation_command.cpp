@@ -15,6 +15,8 @@
 #include <sstream>
 #include <utility>
 
+#include "native_runtime.hpp"
+
 #include <reaper_plugin.h>
 #include <reaper_plugin_functions.h>
 
@@ -46,6 +48,7 @@ bool command_refresh_overlay(const core::OverlayRefreshOptions& options,
 MarkerCueGenerationCommandResult run_marker_cue_generation_command(ReaProject* project)
 {
   MarkerCueGenerationCommandResult command;
+  if (!project) project = active_reaper_project();
   if (!GetProjExtState || !SetProjExtState || !ShowMessageBox) {
     command.error = "Required REAPER project-state or message-box APIs are unavailable.";
     return command;
@@ -149,6 +152,7 @@ MarkerCueGenerationCommandResult run_marker_cue_generation_command(ReaProject* p
 MarkerCueGenerationCommandResult run_legacy_project_adoption_command(ReaProject* project)
 {
   MarkerCueGenerationCommandResult command;
+  if (!project) project = active_reaper_project();
   if (!GetProjExtState || !SetProjExtState || !ShowMessageBox) {
     command.error = "Required REAPER project-state or message-box APIs are unavailable.";
     return command;
