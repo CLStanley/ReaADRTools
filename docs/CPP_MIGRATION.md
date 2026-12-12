@@ -166,9 +166,7 @@ The native overlay application coordinator now composes those inputs and
 forwards one immutable refresh request to the transactional FX adapter,
 including explicit disabled and retryable failure outcomes.
 The extension now exposes a native refresh action that binds current REAPER
-selection, frame rate, project state, and FX APIs to that coordinator. The
-legacy Lua action remains registered for compatibility while broader command
-and UI cutover proceeds.
+selection, frame rate, project state, and FX APIs to that coordinator. The legacy Lua action is no longer registered on the native cutover branch.
 Native Next Cue, Previous Cue, and prompt-backed Jump To Cue actions now bind
 the existing navigation service to REAPER transport/cursor APIs and paired
 selection persistence.
@@ -181,32 +179,56 @@ snapshot recovery, and canonical cue persistence in one native transaction;
 public command wiring remains part of the native UI cutover.
 Native character-filter application now also coordinates canonical filter
 state, lane-aware planning, transactional REAPER mutation, and persistence;
-the existing Lua filter window remains a compatibility UI.
+the archived Lua filter window is a historical behavior reference.
 These domain operations and adapters are test-covered but are not yet all
 public writers; the region-sync, character-filter, and navigation command/UI
 cutovers, deferred recording frame/UI wiring, other overlay UI, and in-REAPER
-smoke tests remain. Lua source and packaging payloads have now been removed;
-the native extension is the only installed runtime.
+smoke tests remain. Lua source is retained in the legacy archive but excluded from active registration and packaging;
+the native extension is the intended installed runtime.
 
 ### Stage 4 working-branch progress (native-manager-ui-cutover)
 
-- Added a native Set Selected Cue Status action using paired cue selection and
-  the canonical status snapshot/revision/rollback service. This is a prompt-
-  based editing bridge, not the finished native editor window; in-REAPER
-  validation is still required.
-- The read-only preview now uses validated timeline order and highlights the
-  current selected cue rather than iterating raw model records.
-- Preserved the 36 original Lua scripts under `legacy/scripts/` for reference;
-  they are excluded from the active extension build and packaging.
+Implementation checkpoint: `2b68e45`. Implementation does not imply build
+or runtime verification.
 
-- Added a read-only native Cue Manager preview action that loads the canonical
-  model and displays a bounded cue summary. It does not write session data.
-- Exposed the preview through both the native Action List and ReaADR Tools menu.
-- Removed the startup requirement for `AddRemoveReaScript` and stopped invoking
-  the empty Lua action registration/unregistration paths.
-- This is not a persistent or dockable Cue Manager yet. Native manager window
-  lifecycle, cue editing UI, command parity, build validation, and in-REAPER
-  smoke testing remain pending before a production cutover.
+- Native action registration and menu wiring replace Lua registration.
+- The fallback read-only preview uses validated timeline order and paired
+  cue selection.
+- Native selected-cue status editing uses canonical snapshot/revision/rollback.
+- A modeless Windows Cue Manager provides a resizable cue list, navigation,
+  manual refresh, and prompt-based status editing.
+- Project and session identity checks reject stale list selections.
+- Windows list search and character/status text filters update visible counts
+  without mutating the model or applying recording-pass track filters.
+- The 36 historical Lua scripts are retained in `legacy/scripts/`, outside
+  active registration, build and release packaging.
+
+### Remaining implementation and verification plan
+
+Complete native workflow parity before formal manual regression testing.
+Keep implementation and verification status separate.
+
+| Workstream | Implementation status | Verification |
+| --- | --- | --- |
+| Canonical model, persistence and domain services | Implemented | Existing test coverage documented; current run pending |
+| Native navigation and selected-cue status | Wired | Pending |
+| Windows manager browsing, search and filters | Wired | Pending |
+| Linux/macOS manager and REAPER docking | Pending | Pending |
+| Dialogue, notes, type, timing, add/remove and renumber editing | Pending | Pending |
+| CSV/TSV/XLSX import, mapping and generation/render commands | Service foundation; public workflow pending | Pending |
+| Cue sheet and report export | Pending | Pending |
+| Recording, preroll, loop, arm and stop/recovery | Service foundation; runtime wiring pending | Pending |
+| Character track/region filter, cleanup and region timing sync | Service foundation; public wiring pending | Pending |
+| Overlay settings, preferences, quick actions and manager instances | Pending | Pending |
+| Native packaging, documentation and regression validation | Partial | Pending |
+
+Next implementation order: shared cross-platform manager and docking;
+complete cue editing; import/render/export; recording runtime; remaining
+actions and preferences; packaging and documentation reconciliation.
+Audit archived Lua workflows for omissions before declaring parity.
+Formal regression testing follows parity implementation, then promotion
+through Development, Quality-Assurance and Production. Do not treat
+unverified implementation as a release-ready feature.
 
 ### Stage 4: native UI and Lua removal
 
@@ -228,7 +250,7 @@ with no runtime Lua dependency.
 4. Wrap all project changes in the native transaction scope.
 5. Verify model, tracks, regions, items, and overlay remain synchronized.
 6. Switch the single writer to C++ and remove the superseded Lua entry point
-   only after the native path passes in-REAPER smoke testing.
+   with in-REAPER smoke testing required before release promotion. On the current native-only branch, incomplete replacements remain explicit parity gaps.
 
 ## Current implementation
 
