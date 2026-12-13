@@ -1,12 +1,14 @@
 #pragma once
 #include "../reaadr_reaper/character_filter_adapter.hpp"
 #include "../reaadr_core/model_repository.hpp"
+#include <functional>
 #include <string>
 #include <vector>
+#include <utility>
 namespace reaadr::reaper {
 struct CharacterFilterApplicationApi {
-  CharacterFilterInspectionResult (*inspect)(std::string* error) = nullptr;
-  CharacterFilterApplyResult (*apply)(const core::CharacterFilterPlan&, std::string* error) = nullptr;
+  std::function<CharacterFilterInspectionResult(std::string*)> inspect;
+  std::function<CharacterFilterApplyResult(const core::CharacterFilterPlan&, std::string*)> apply;
 };
 struct CharacterFilterApplicationResult {
   CharacterFilterApplyResult applied;
@@ -18,8 +20,8 @@ public:
   CharacterFilterApplicationService(core::SessionModelRepository& sessions,
                                     core::CharacterFilterRepository& filters,
                                     TransactionApi transaction_api,
-                                    CharacterFilterApplicationApi api)
-    : sessions_(sessions), filters_(filters), transaction_api_(transaction_api), api_(api) {}
+                                    CharacterFilterApplicationApi api, ReaProject* project = nullptr)
+    : sessions_(sessions), filters_(filters), transaction_api_(transaction_api), api_(std::move(api)), project_(project) {}
 
   // Convenience path used by the standalone character filter command. Each
   // character activates all of that character's lanes.
@@ -35,5 +37,6 @@ private:
   core::CharacterFilterRepository& filters_;
   TransactionApi transaction_api_;
   CharacterFilterApplicationApi api_;
+  ReaProject* project_;
 };
 } // namespace reaadr::reaper

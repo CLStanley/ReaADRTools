@@ -21,7 +21,9 @@ int main()
     const std::optional<reaadr::core::ColumnMapping>&,
     const std::string&,
     const std::vector<std::string>&);
-  using SyncSignature = bool (Host::*)(std::string&);
+  using SyncSignature = reaadr::reaper::RegionTimingApplicationResult (Host::*)();
+  using RefreshSignature = reaadr::reaper::SessionRefreshApplicationResult (Host::*)(
+    std::function<bool(std::size_t)>);
   using CleanupSignature = reaadr::reaper::CueCleanupApplicationResult (Host::*)(
     const std::vector<std::string>&, std::string&);
   using LoadSignature = reaadr::core::SessionLoadResult (Host::*)() const;
@@ -42,6 +44,8 @@ int main()
                 "CueManagerSession must expose its bound REAPER project for safe rebinding");
   static_assert(std::is_same_v<decltype(&Host::import_content), ImportSignature>,
                 "Manager imports must execute through the persistent session host");
+  static_assert(std::is_same_v<decltype(&Host::refresh_session), RefreshSignature>,
+                "Manager refresh must execute through the bound project session");
   static_assert(std::is_same_v<decltype(&Host::sync_regions), SyncSignature>,
                 "Region synchronization must execute through the persistent session host");
   static_assert(std::is_same_v<decltype(&Host::clear_characters), CleanupSignature>,

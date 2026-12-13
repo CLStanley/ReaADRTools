@@ -277,10 +277,37 @@ void run_persistent_native_cue_manager_action()
   config.callbacks.trigger_action = [](const std::string& action) {
     const CueManagerActionHost host{
       [](const std::string& name) {
-        if (name == "sync_regions") {
-          std::string error;
-          if (!cue_manager_session_host().sync_regions(error) && !error.empty())
-            ShowMessageBox(error.c_str(), "ReaADR Cue Manager", 0);
+        if (name == "refresh_session") {
+          const auto result = cue_manager_session_host().refresh_session([](std::size_t count) {
+            const std::string prompt = "Detected " + std::to_string(count) +
+              " cue region(s) whose timing differs from the saved session.\n\n"
+              "Refresh Session will overwrite those moved regions. Use Update Cues From Regions "
+              "first if the moved regions are correct.\n\nContinue with Refresh Session?";
+            return ShowMessageBox(prompt.c_str(), "ReaADR Refresh Session", 4) == 6;
+          });
+          if (result.cancelled) return;
+          if (!result) {
+            ShowMessageBox(result.error.c_str(), "ReaADR Refresh Session", 0);
+            return;
+          }
+          const auto& render = result.synchronization.render;
+          const std::string summary = "Session refreshed.\n\nCue regions updated: " +
+            std::to_string(render.tracks_and_regions.regions_updated) +
+            "\nCue audio created: " + std::to_string(render.cue_audio.items_created) +
+            ", updated: " + std::to_string(render.cue_audio.items_updated);
+          ShowMessageBox(summary.c_str(), "ReaADR Refresh Session", 0);
+        } else if (name == "sync_regions") {
+          const auto result = cue_manager_session_host().sync_regions();
+          if (!result) {
+            ShowMessageBox(result.error.c_str(), "ReaADR Update Cues From Regions", 0);
+            return;
+          }
+          std::string summary = "Updated " + std::to_string(result.timing.changed_cues) +
+            " cue(s) from current region timing.";
+          if (result.timing.missing_regions)
+            summary += "\n\nCues without a matching generated region kept their saved timing: " +
+              std::to_string(result.timing.missing_regions) + ".";
+          ShowMessageBox(summary.c_str(), "ReaADR Update Cues From Regions", 0);
         } else if (name == "clear_character_cues") {
           clear_character_cues_action();
         }

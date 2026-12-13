@@ -23,7 +23,7 @@ public:
                        std::function<void(const std::string&)> trigger_action = {},
                        std::function<bool(std::string*)> refresh_overlay = {},
                        core::GlobalStateStore* global_state = nullptr,
-                       std::function<double()> frame_rate = {});
+                       std::function<double()> frame_rate = {}, ReaProject* project = nullptr);
   bool reload(bool opening = false);
   // Poll the session revision and the independently persisted UI state.
   bool reload_if_project_changed(bool& changed);
@@ -61,7 +61,7 @@ public:
   bool toggle_transport() const;
   bool edit_cell(const std::string& cue_key, const std::string& revision,
                  const std::string& column, const std::string& value, std::string& error);
-  void select_relative(int delta);
+  bool navigate_keyboard(bool next);
   bool navigate_next();
   bool navigate_previous();
   bool navigate_to_id(const std::string& cue_id, std::string& error);
@@ -70,11 +70,13 @@ public:
   bool add_cue(const core::CueManagerAddOptions& cue, std::string& error);
   bool remove_selected(std::string& error);
   const core::CueManagerRow* selected_row() const;
+  std::string cue_list_summary() const;
+  std::string selected_cue_summary() const;
   const char* preview_message() const;
   const core::ManagerViewModel& view() const { return view_; }
 
 private:
-  bool navigate_displayed_row(bool next);
+  bool navigate_displayed_row(bool next, bool wrap = false);
   bool save_preferences(const std::vector<std::pair<std::string, std::string>>& updates);
   std::function<bool(std::string*)> refresh_overlay_;
   reaper::ManagerViewApplicationService& service_;
@@ -86,6 +88,7 @@ private:
   core::ManagerViewModel view_;
   std::string selected_key_;
   std::function<double()> frame_rate_;
+  ReaProject* project_;
   std::string requested_tab_ = "cues";
   std::function<void(const std::string&, bool, const std::string&, const std::string&)> trigger_import_;
   std::function<void(const std::string&)> trigger_action_;

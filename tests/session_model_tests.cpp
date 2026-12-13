@@ -495,7 +495,7 @@ bool fake_track_fx_set_named_config(MediaTrack* track, int fx_index,
   FakeFx& effect = fake_track(track)->effects[static_cast<std::size_t>(fx_index)];
   if (name == "renamed_name") effect.renamed_name = value ? value : "";
   else if (name == "VIDEO_CODE") effect.video_code = value ? value : "";
-  else if (name != "DONE") return false;
+  else return false;
   return true;
 }
 
@@ -2520,7 +2520,7 @@ void test_overlay_refresh_adapter()
           source_track.effects[1].enabled &&
           render_adapter_probe.last_overlay_instantiate == -1 &&
           transaction_probe.refresh_balance == 0,
-        "overlay adapter creates a distinct owned Video processor without adopting user FX");
+        "overlay adapter creates a verified Video Processor using VIDEO_CODE and preserves user FX");
 
   const int adjustments = render_adapter_probe.window_adjustments;
   applied = reaadr::reaper::refresh_generated_overlay_transactionally(
@@ -2841,8 +2841,10 @@ void test_manager_view_model()
   bool selection_overlay_succeeds = true;
   int selection_overlay_calls = 0;
   double display_rate = 25.0;
+  std::string dispatched_action;
   reaadr::ui::CueManagerController controller(
-    service, mutations, store, fake_navigation_api(), {}, {}, [&](std::string* error) {
+    service, mutations, store, fake_navigation_api(), {},
+    [&](const std::string& action) { dispatched_action = action; }, [&](std::string* error) {
       ++selection_overlay_calls;
       check(store.values.at("ReaADRTools:manager_selected_cue_key") ==
               store.values.at("ReaADRTools:active_overlay_cue_key"),
@@ -2858,6 +2860,8 @@ void test_manager_view_model()
   check(controller.reload() && controller.selected_row() &&
           controller.selected_row()->cue_key == "A",
         "native Cue Manager controller restores the persisted row selection");
+  controller.trigger_action("refresh_session");
+  check(dispatched_action == "refresh_session", "Manager Refresh Session reaches the host workflow");
   const auto selection_model = store.values.at("ReaADRTools:adr_session_model_v1");
   const auto selection_revision = store.values.at("ReaADRTools:session_revision");
   const int selection_cursor_moves = navigation_cursor_moves;
@@ -2939,6 +2943,15 @@ void test_manager_view_model()
         "manager Next follows selected row rather than playing timeline position");
   check(controller.navigate_next() && controller.selected_row()->cue_key == "B",
         "manager Next clamps at the last displayed cue");
+  store.values["ReaADRTools:ui.navigation_wrap_enabled"] = "1";
+  check(controller.reload() && controller.navigate_keyboard(true) &&
+          controller.selected_row()->cue_key == "A" &&
+          controller.navigate_keyboard(false) && controller.selected_row()->cue_key == "B",
+        "manager arrows wrap independently of the footer when navigation wrapping is enabled");
+  store.values["ReaADRTools:ui.navigation_wrap_enabled"] = "0";
+  check(controller.reload() && controller.navigate_keyboard(true) &&
+          controller.selected_row()->cue_key == "B",
+        "manager arrows clamp when navigation wrapping is disabled");
   check(controller.sort_by("character") && controller.sort_by("character") &&
           controller.navigate_next() && controller.selected_row()->cue_key == "A" &&
           controller.navigate_previous() && controller.selected_row()->cue_key == "B",

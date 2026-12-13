@@ -28,7 +28,7 @@ struct CueManagerModel {
 };
 // Manager footer navigation follows the displayed order and clamps at either end,
 // matching Lua independently of the separate timeline-navigation wrap preference.
-const CueManagerRow* adjacent_cue_manager_row(const CueManagerModel& view, bool next);
+const CueManagerRow* adjacent_cue_manager_row(const CueManagerModel& view, bool next, bool wrap = false);
 
 struct CueManagerViewOptions {
   std::string query;

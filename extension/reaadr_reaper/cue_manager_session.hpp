@@ -1,5 +1,7 @@
 #pragma once
 
+#include "app/session_refresh_application_service.hpp"
+#include "app/region_timing_application_service.hpp"
 #include "app/cue_cleanup_application_service.hpp"
 #include "app/cue_import_application_service.hpp"
 #include "app/cue_manager_application_service.hpp"
@@ -61,7 +63,8 @@ public:
     const std::optional<core::ColumnMapping>& mapping,
     const std::string& mode,
     const std::vector<std::string>& characters);
-  bool sync_regions(std::string& error);
+  SessionRefreshApplicationResult refresh_session(std::function<bool(std::size_t)> confirm);
+  RegionTimingApplicationResult sync_regions();
   CueCleanupApplicationResult clear_characters(
     const std::vector<std::string>& characters,
     std::string& error);
@@ -113,7 +116,8 @@ public:
     const std::optional<core::ColumnMapping>& mapping,
     const std::string& mode,
     const std::vector<std::string>& characters);
-  bool sync_regions(std::string& error);
+  SessionRefreshApplicationResult refresh_session(std::function<bool(std::size_t)> confirm);
+  RegionTimingApplicationResult sync_regions();
   CueCleanupApplicationResult clear_characters(
     const std::vector<std::string>& characters,
     std::string& error);

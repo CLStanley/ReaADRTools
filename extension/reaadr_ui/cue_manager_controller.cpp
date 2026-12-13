@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iomanip>
+#include <locale>
 #include <sstream>
 #include <utility>
 
@@ -31,9 +32,9 @@ CueManagerController::CueManagerController(reaper::ManagerViewApplicationService
                                            std::function<void(const std::string&)> trigger_action,
                                            std::function<bool(std::string*)> refresh_overlay,
                                            core::GlobalStateStore* global_state,
-                                           std::function<double()> frame_rate)
+                                           std::function<double()> frame_rate, ReaProject* project)
   : refresh_overlay_(std::move(refresh_overlay)), service_(service), mutations_(mutations), project_state_(project_state),
-    global_state_(global_state), navigation_api_(navigation_api), frame_rate_(std::move(frame_rate)), trigger_import_(std::move(trigger_import)),
+    global_state_(global_state), navigation_api_(navigation_api), frame_rate_(std::move(frame_rate)), project_(project), trigger_import_(std::move(trigger_import)),
     trigger_action_(std::move(trigger_action)) {}
 
 bool CueManagerController::reload(bool opening)
@@ -120,6 +121,7 @@ bool CueManagerController::reload_if_project_changed(bool& changed)
   if (!selection) { view_.error = selection.error; return false; }
   changed = view_.revision != std::to_string(revision.revision) ||
     view_.character_filter_selection != filter.state.encoded_selection ||
+    view_.hide_inactive_regions != filter.state.hide_inactive_regions ||
     view_.persisted_selection != selection.state.manager_selected_cue_key;
   return !changed || reload();
 }
@@ -217,7 +219,6 @@ void CueManagerController::trigger_action(const std::string& action)
     }
     reload(); return;
   }
-  if (action == "refresh_session") { reload(); return; }
   if (action == "refresh_overlay") {
     if (!refresh_overlay_) { view_.error = "The native overlay refresh workflow is unavailable."; return; }
     std::string error;
@@ -293,7 +294,7 @@ bool CueManagerController::save_window_layout(const core::WindowLayout& layout)
 { core::WindowLayoutRepository layouts(project_state_, "cue_manager", 1180, 820); return layouts.save(layout); }
 
 core::CharacterFilterCatalogResult CueManagerController::character_filter_catalog() const
-{ return reaper::load_native_character_filter_catalog(); }
+{ return reaper::load_native_character_filter_catalog(project_); }
 
 core::CharacterFilterLoadResult CueManagerController::character_filter_state() const
 { core::CharacterFilterRepository filters(project_state_); return filters.load(); }
@@ -301,10 +302,12 @@ core::CharacterFilterLoadResult CueManagerController::character_filter_state() c
 bool CueManagerController::apply_character_filter(const std::vector<std::string>& tokens, bool hide_inactive_regions, std::string& error)
 {
   if (!view_.canonical()) { error = kCanonicalSessionRequired; return false; }
-  error.clear(); const auto result = reaper::apply_native_character_filter_tokens(tokens, hide_inactive_regions);
+  error.clear(); const auto result = reaper::apply_native_character_filter_tokens(tokens, hide_inactive_regions, project_);
   if (!result) { error = result.error; view_.error = result.error; return false; }
   if (refresh_overlay_) { std::string overlay_error; if (!refresh_overlay_(&overlay_error)) { error = overlay_error.empty() ? "The character filter was applied, but the overlay could not be refreshed." : overlay_error; view_.error = error; return false; } }
-  return reload();
+  if (reload()) return true;
+  error = view_.error;
+  return false;
 }
 
 bool CueManagerController::show_all_character_filter(bool hide_inactive_regions, std::string& error)
@@ -320,6 +323,36 @@ bool CueManagerController::toggle_character_filter_target(const std::string& tar
 {
   const auto catalog = character_filter_catalog(); if (!catalog) { error = catalog.error; view_.error = error; return false; }
   return apply_character_filter(core::toggle_character_filter_target(catalog, target_key), hide_inactive_regions, error);
+}
+
+std::string CueManagerController::cue_list_summary() const
+{
+  const char* source = "session";
+  switch (view_.source) {
+    case core::CueManagerSource::session: break;
+    case core::CueManagerSource::regions: source = "project regions"; break;
+    case core::CueManagerSource::markers: source = "project markers"; break;
+    case core::CueManagerSource::empty: source = "project"; break;
+  }
+  std::string summary = std::string("Source: ") + source + " | Cues: " +
+    std::to_string(view_.cues.rows.size());
+  if (!view_.canonical()) summary += std::string(" | ") + preview_message();
+  return summary;
+}
+
+std::string CueManagerController::selected_cue_summary() const
+{
+  const auto* row = selected_row();
+  if (!row) return "No cue selected";
+  const double rate = display_frame_rate();
+  const double start = core::parse_timecode(row->start_time, rate).seconds.value_or(0.0);
+  const double end = core::parse_timecode(row->end_time, rate).seconds.value_or(0.0);
+  std::ostringstream summary;
+  summary.imbue(std::locale::classic());
+  summary << "Cue " << row->cue_key << "  |  " << row->character << "  |  "
+          << (row->status.empty() ? "Not Recorded" : row->status) << "  |  "
+          << std::fixed << std::setprecision(2) << (std::max)(0.0, end - start) << 's';
+  return summary.str();
 }
 
 const char* CueManagerController::preview_message() const
@@ -425,19 +458,17 @@ bool CueManagerController::edit_cell(const std::string& cue_key, const std::stri
   return true;
 }
 
-void CueManagerController::select_relative(int delta)
+bool CueManagerController::navigate_keyboard(bool next)
 {
-  if (view_.cues.rows.empty()) return; int index = 0;
-  for (std::size_t i = 0; i < view_.cues.rows.size(); ++i) if (view_.cues.rows[i].selected) { index = static_cast<int>(i); break; }
-  index = (index + delta + static_cast<int>(view_.cues.rows.size())) % static_cast<int>(view_.cues.rows.size()); select_index(index);
+  return navigate_displayed_row(next, view_.preferences.navigation_wrap);
 }
 
 bool CueManagerController::navigate_next() { return navigate_displayed_row(true); }
 bool CueManagerController::navigate_previous() { return navigate_displayed_row(false); }
 
-bool CueManagerController::navigate_displayed_row(bool next)
+bool CueManagerController::navigate_displayed_row(bool next, bool wrap)
 {
-  const auto* target = core::adjacent_cue_manager_row(view_.cues, next); if (!target) return false;
+  const auto* target = core::adjacent_cue_manager_row(view_.cues, next, wrap); if (!target) return false;
   if (!view_.canonical())
     return select_index(static_cast<int>(target - view_.cues.rows.data()), true);
   core::SessionModelRepository sessions(project_state_); core::CueSelectionRepository selections(project_state_);

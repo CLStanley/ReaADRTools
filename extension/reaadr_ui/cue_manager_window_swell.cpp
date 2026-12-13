@@ -119,7 +119,10 @@ void layout_swell_manager(HWND hwnd)
   constexpr int margin = 16;
   const bool show_columns = g_controller && g_controller->view().active_tab == "cues";
   g_columns.layout(hwnd, kColumns, 122, width, show_columns);
-  const int list_top = show_columns && g_columns.expanded() ? 166 : 138;
+  const int filter_top = show_columns && g_columns.expanded() ? 150 : 122;
+  const bool show_filter = show_columns && g_filter_panel.visible(width, g_controller->view().canonical());
+  g_filter_panel.layout(hwnd, kCueCharacterFilter, filter_top, width, show_filter);
+  const int list_top = filter_top + 16 + (show_filter ? CueManagerFilterPanel::kHeight : 0);
   const int content_width = std::max(1, width - margin * 2);
 
   // Keep all seven native Manager tabs reachable when REAPER gives a narrow
@@ -128,6 +131,8 @@ void layout_swell_manager(HWND hwnd)
   constexpr int tab_count = static_cast<int>(sizeof(tab_ids) / sizeof(tab_ids[0]));
   constexpr int tab_gap = 4;
   const int tab_left = width >= 980 ? 320 : margin;
+  move_swell_label(hwnd, "ReaADR Cue Manager", margin, 15, tab_left - margin, 16);
+  set_label_visible(hwnd, "ReaADR Cue Manager", tab_left > margin);
   const int available_tabs = std::max(420, width - tab_left - margin);
   const int tab_width = std::max(58, (available_tabs - tab_gap * (tab_count - 1)) / tab_count);
   for (int index = 0; index < tab_count; ++index)
@@ -162,25 +167,26 @@ void layout_swell_manager(HWND hwnd)
 
   // Place the cue action row in the same pixel coordinates as the reflowed
   // filters and table. Resource positions can be scaled by the host.
-  move_swell_control(hwnd, kNewCue, margin, 70, 82, 22);
-  move_swell_control(hwnd, kAddCue, margin + 88, 70, 82, 22);
-  move_swell_control(hwnd, kRemoveCue, margin + 176, 70, 96, 22);
-  move_swell_control(hwnd, kCueSync, margin + 284, 70, 180, 22);
-  move_swell_control(hwnd, kCueRefresh, margin + 470, 70, 120, 22);
-  move_swell_control(hwnd, kColumns, margin + 602, 70, 108, 22);
-
-  move_swell_control(hwnd, kCueCharacterFilter, margin, 96, 118, 24);
-  move_swell_control(hwnd, kCueRecord, margin + 124, 96, 140, 24);
-  move_swell_control(hwnd, kCueInfo, margin + 270, 96, 90, 24);
   const bool compact = width < 475;
-  move_swell_control(hwnd, kDockButton, compact ? 4 : margin + 366,
+  move_swell_control(hwnd, kCueRecord, margin + (compact ? 126 : 0), compact ? 96 : 70, 140, 22);
+  move_swell_control(hwnd, kAddCue, margin + 146, 70, 82, 22);
+  move_swell_control(hwnd, kRemoveCue, margin + 234, 70, 96, 22);
+  move_swell_control(hwnd, kCueCharacterFilter, margin + 336, 70, 118, 22);
+  move_swell_control(hwnd, kCueSync, margin + 460, 70, 180, 22);
+
+  move_swell_control(hwnd, kCueRefresh, margin, 96, 120, 24);
+  const int trailing_actions = margin + (compact ? 272 : 126);
+  move_swell_control(hwnd, kCueInfo, trailing_actions, 96, 90, 24);
+  move_swell_control(hwnd, kColumns, trailing_actions + 96, 96, 82, 24);
+  move_swell_control(hwnd, kNewCue, trailing_actions + 184, 96, 82, 24);
+  move_swell_control(hwnd, kDockButton, compact ? 4 : margin + 398,
                      compact ? 70 : 96, compact ? std::clamp(width - 8, 1, 82) : 82, 24);
 
   const int action_y = std::max(518, height - 40);
   const int dialogue_y = action_y - 26;
   const int identity_y = dialogue_y - 26;
   const int details_y = identity_y - 32;
-  const int rows_height = std::max(260, details_y - 4 - list_top);
+  const int rows_height = std::max(show_filter ? 80 : 260, details_y - 4 - list_top);
 
   move_swell_control(hwnd, kCueHeader, margin, list_top - 16, content_width, 14);
   move_swell_control(hwnd, kRows, margin, list_top, content_width, rows_height);
@@ -195,9 +201,10 @@ void layout_swell_manager(HWND hwnd)
   move_swell_label(hwnd, "Dialogue", 16, dialogue_y + 2, 70, 14);
   move_swell_control(hwnd, kEditDialogue, 90, dialogue_y, std::max(180, split - 110), 20);
   move_swell_label(hwnd, "Notes", split + 8, dialogue_y + 2, 50, 14);
-  move_swell_control(hwnd, kEditNotes, split + 58, dialogue_y,
-                     std::max(160, width - split - 248), 20);
   const int type_x = std::max(split + 230, width - 180);
+  const int notes_x = split + 58;
+  move_swell_control(hwnd, kEditNotes, notes_x, dialogue_y,
+                     type_x - 46 - notes_x, 20);
   move_swell_label(hwnd, "Type", type_x - 40, dialogue_y + 2, 40, 14);
   move_swell_control(hwnd, kEditType, type_x, dialogue_y, 100, 20);
 
@@ -296,7 +303,7 @@ INT_PTR modeless_cue_manager_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM
 
   if (message == CueManagerInlineEditor::kCommitMessage) {
     finish_inline_edit(hwnd);
-    SetFocus(GetDlgItem(hwnd, kRows));
+    if (!g_inline_editor.active()) SetFocus(GetDlgItem(hwnd, kRows));
     return 1;
   }
   if (message == CueManagerInlineEditor::kCancelMessage) {
@@ -305,11 +312,39 @@ INT_PTR modeless_cue_manager_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM
     return 1;
   }
   if (message == CueManagerInlineEditor::kNavigateMessage) {
-    if (g_controller && (wparam ? g_controller->navigate_next() : g_controller->navigate_previous()))
+    finish_inline_edit(hwnd);
+    if (g_inline_editor.active()) return 1;
+    if (g_controller && g_controller->navigate_keyboard(wparam != 0))
       refresh_rows(hwnd);
     else if (g_controller && !g_controller->view().error.empty())
       MessageBox(hwnd, g_controller->view().error.c_str(), "ReaADR Cue Manager", 0);
     return 1;
+  }
+
+  if (message == WM_COMMAND && g_controller) {
+    if (LOWORD(wparam) == kCueCharacterFilter) {
+      RECT rect{};
+      GetClientRect(hwnd, &rect);
+      if (rect.right < CueManagerFilterPanel::kMinWidth) {
+        g_controller->trigger_action("character_filter");
+        refresh_rows(hwnd);
+      } else {
+        g_filter_panel.toggle();
+        g_filter_panel.refresh(hwnd, *g_controller);
+        layout_swell_manager(hwnd);
+      }
+      return 1;
+    }
+    std::string error;
+    bool redraw = false;
+    if (g_filter_panel.handle(hwnd, wparam, *g_controller, error, redraw)) {
+      if (redraw) {
+        if (!error.empty()) g_controller->reload();
+        refresh_rows(hwnd);
+      }
+      if (!error.empty()) MessageBox(hwnd, error.c_str(), "ReaADR Character Filter", 0);
+      return 1;
+    }
   }
 
   if (message == WM_COMMAND && LOWORD(wparam) == kColumns) {

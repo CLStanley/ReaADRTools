@@ -50,7 +50,7 @@ CharacterFilterApplicationResult CharacterFilterApplicationService::apply_tokens
     return result;
   }
 
-  ProjectTransaction transaction(nullptr, transaction_api_, "ReaADR: apply character filter");
+  ProjectTransaction transaction(project_, transaction_api_, "ReaADR: apply character filter");
   UiRefreshScope refresh(transaction_api_.prevent_ui_refresh);
   result.applied = api_.apply(planned.plan, &result.error);
   if (!result.applied) {

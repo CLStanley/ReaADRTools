@@ -15,19 +15,19 @@
 namespace reaadr::reaper {
 namespace {
 
-CharacterFilterInspectionResult inspect_filter(std::string* error)
+CharacterFilterInspectionResult inspect_filter(ReaProject* project, std::string* error)
 {
   const auto inspected = inspect_character_filter_project(
-    nullptr, native_track_region_api(), native_ruler_lane_api());
+    project, native_track_region_api(), native_ruler_lane_api());
   if (!inspected && error) *error = inspected.error;
   return inspected;
 }
 
-CharacterFilterApplyResult apply_filter(const core::CharacterFilterPlan& plan,
+CharacterFilterApplyResult apply_filter(ReaProject* project, const core::CharacterFilterPlan& plan,
                                         std::string* error)
 {
   const auto applied = apply_character_filter_plan_transactionally(
-    nullptr, native_track_region_api(), native_ruler_lane_api(),
+    project, native_track_region_api(), native_ruler_lane_api(),
     native_transaction_api(), plan, "ReaADR: apply character filter");
   if (!applied && error) *error = applied.error;
   return applied;
@@ -35,10 +35,10 @@ CharacterFilterApplyResult apply_filter(const core::CharacterFilterPlan& plan,
 
 } // namespace
 
-core::CharacterFilterCatalogResult load_native_character_filter_catalog()
+core::CharacterFilterCatalogResult load_native_character_filter_catalog(ReaProject* project)
 {
   core::CharacterFilterCatalogResult result;
-  ProjectStateStore project_state(nullptr, {GetProjExtState, SetProjExtState});
+  ProjectStateStore project_state(project, {GetProjExtState, SetProjExtState});
   core::SessionModelRepository sessions(project_state);
   core::CharacterFilterRepository filters(project_state);
 
@@ -58,13 +58,18 @@ core::CharacterFilterCatalogResult load_native_character_filter_catalog()
 
 CharacterFilterApplicationResult apply_native_character_filter_tokens(
   const std::vector<std::string>& tokens,
-  bool hide_inactive_regions)
+  bool hide_inactive_regions, ReaProject* project)
 {
-  ProjectStateStore project_state(nullptr, {GetProjExtState, SetProjExtState});
+  ProjectStateStore project_state(project, {GetProjExtState, SetProjExtState});
   core::SessionModelRepository sessions(project_state);
   core::CharacterFilterRepository filters(project_state);
   CharacterFilterApplicationService service(
-    sessions, filters, native_transaction_api(), {inspect_filter, apply_filter});
+    sessions, filters, native_transaction_api(), {
+      [project](std::string* error) { return inspect_filter(project, error); },
+      [project](const core::CharacterFilterPlan& plan, std::string* error) {
+        return apply_filter(project, plan, error);
+      },
+    }, project);
   return service.apply_tokens(tokens, hide_inactive_regions);
 }
 

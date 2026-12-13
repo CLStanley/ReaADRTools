@@ -68,6 +68,17 @@ std::vector<std::string> normalized_active_tokens(const CharacterFilterCatalogRe
   return tokens;
 }
 
+std::vector<std::string> encode_catalog_selection(
+  const CharacterFilterCatalogResult& catalog, std::vector<std::string> tokens)
+{
+  std::size_t target_count = 0;
+  for (const auto& group : catalog.groups) target_count += group.targets.size();
+  if (tokens.size() == target_count) return {};
+  if (tokens.empty()) return {"__none__"};
+  std::sort(tokens.begin(), tokens.end());
+  return tokens;
+}
+
 } // namespace
 
 std::string character_filter_key(const std::string& character)
@@ -165,7 +176,7 @@ std::vector<std::string> active_character_filter_tokens(
   const CharacterFilterCatalogResult& catalog)
 {
   if (!catalog) return {};
-  return normalized_active_tokens(catalog);
+  return encode_catalog_selection(catalog, normalized_active_tokens(catalog));
 }
 
 std::vector<std::string> toggle_character_filter_group(
@@ -187,8 +198,7 @@ std::vector<std::string> toggle_character_filter_group(
       tokens.push_back(target.key);
     }
   }
-  std::sort(tokens.begin(), tokens.end());
-  return tokens;
+  return encode_catalog_selection(catalog, std::move(tokens));
 }
 
 std::vector<std::string> toggle_character_filter_target(
@@ -200,8 +210,7 @@ std::vector<std::string> toggle_character_filter_target(
   const auto found = std::find(tokens.begin(), tokens.end(), target_key);
   if (found == tokens.end()) tokens.push_back(target_key);
   else tokens.erase(found);
-  std::sort(tokens.begin(), tokens.end());
-  return tokens;
+  return encode_catalog_selection(catalog, std::move(tokens));
 }
 
 CharacterFilterLoadResult CharacterFilterRepository::load() const

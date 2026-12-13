@@ -10,12 +10,15 @@
 #include <sstream>
 #include <set>
 namespace reaadr::core {
-const CueManagerRow* adjacent_cue_manager_row(const CueManagerModel& view, bool next)
+const CueManagerRow* adjacent_cue_manager_row(const CueManagerModel& view, bool next, bool wrap)
 {
   if (view.rows.empty()) return nullptr;
   for (std::size_t i = 0; i < view.rows.size(); ++i) {
     if (!view.rows[i].selected) continue;
-    const auto target = next ? std::min(i + 1, view.rows.size() - 1) : (i == 0 ? 0 : i - 1);
+    const auto last = view.rows.size() - 1;
+    if (next && i == last) return &view.rows[wrap ? 0 : last];
+    if (!next && i == 0) return &view.rows[wrap ? last : 0];
+    const auto target = next ? i + 1 : i - 1;
     return &view.rows[target];
   }
   return &view.rows.front();

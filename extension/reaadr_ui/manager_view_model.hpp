@@ -18,6 +18,7 @@ struct ManagerViewModel {
   std::size_t total_cues = 0;
   std::string error;
   std::string character_filter_selection;
+  bool hide_inactive_regions = false;
   std::string persisted_selection;
   CueManagerSource source = CueManagerSource::session;
   bool canonical() const { return source == CueManagerSource::session; }

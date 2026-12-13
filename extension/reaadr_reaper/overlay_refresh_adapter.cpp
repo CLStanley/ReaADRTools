@@ -98,10 +98,10 @@ bool configure_effect(const OverlayRefreshApi& api,
   if (!api.track_fx_set_named_config(
         track, fx_index, "renamed_name", renamed_name.c_str()) ||
       !api.track_fx_set_named_config(
-        track, fx_index, "VIDEO_CODE", video_code.c_str()) ||
-      !api.track_fx_set_named_config(track, fx_index, "DONE", "")) {
+        track, fx_index, "VIDEO_CODE", video_code.c_str())) {
     return false;
   }
+  // The Video Processor applies VIDEO_CODE directly. Verify host readback.
   api.track_fx_set_enabled(track, fx_index, enabled);
 
   core::ExistingOverlayFx verified;

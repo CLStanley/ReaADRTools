@@ -112,10 +112,11 @@ int main()
             "lane 2 selection should be reflected in the native catalog");
 
     const auto group_tokens = toggle_character_filter_group(catalog, "Alice");
-    require(group_tokens.size() == 2,
+    require(group_tokens.empty(),
             "clicking a partially selected character should enable every lane in that group");
     const auto lane_tokens = toggle_character_filter_target(catalog, character_filter_target_key("Alice", 2));
-    require(lane_tokens.empty(), "clicking the only active lane should disable that lane");
+    require(lane_tokens == std::vector<std::string>{"__none__"},
+            "clicking the only active lane should preserve a no-active-lanes filter");
   }
 
   {

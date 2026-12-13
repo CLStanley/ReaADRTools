@@ -82,7 +82,7 @@ CueManagerSession::CueManagerSession(CueManagerSessionConfig config)
     navigation_api_(resolve_navigation_api(config.navigation_api)),
     controller_(view_service_, mutations_, project_state_, navigation_api_,
                 std::move(config.callbacks.trigger_import), std::move(config.callbacks.trigger_action),
-                render_options_.refresh_overlay, &global_state_, overlay_api_.frame_rate), frame_rate_(overlay_api_.frame_rate)
+                render_options_.refresh_overlay, &global_state_, overlay_api_.frame_rate, config.project), frame_rate_(overlay_api_.frame_rate)
 {
 }
 
@@ -145,18 +145,29 @@ core::SessionLoadResult CueManagerSession::load_session() const
   return repository_.load();
 }
 
-bool CueManagerSession::sync_regions(std::string& error)
+SessionRefreshApplicationResult CueManagerSession::refresh_session(
+  std::function<bool(std::size_t)> confirm)
 {
-  error.clear();
+  SessionRefreshApplicationService service(
+    repository_, renderer_, render_options_, native_utc_timestamp());
+  auto result = service.refresh(
+    [this] { return TrackRegionAdapter(project_, native_track_region_api()).inspect(); },
+    std::move(confirm));
+  if (result && !result.cancelled && !controller_.reload())
+    result.error = controller_.view().error;
+  return result;
+}
+
+RegionTimingApplicationResult CueManagerSession::sync_regions()
+{
   RegionTimingRenderOptions options;
   options.session = render_options_;
   options.session.commit.utc_timestamp = native_utc_timestamp();
   options.session.event.utc_timestamp = options.session.commit.utc_timestamp;
   RegionTimingApplicationService service(renderer_, std::move(options));
-  const auto result = service.update();
-  if (!result) { error = result.error; return false; }
-  if (!controller_.reload()) { error = controller_.view().error; return false; }
-  return true;
+  auto result = service.update();
+  if (result && !controller_.reload()) result.error = controller_.view().error;
+  return result;
 }
 
 CueCleanupApplicationResult CueManagerSession::clear_characters(
@@ -212,11 +223,21 @@ CueImportApplicationResult CueManagerSessionHost::import_content(
   return result;
 }
 
-bool CueManagerSessionHost::sync_regions(std::string& error)
+SessionRefreshApplicationResult CueManagerSessionHost::refresh_session(
+  std::function<bool(std::size_t)> confirm)
 {
-  error.clear();
-  if (!session_) { error = "The native Cue Manager session is not active."; return false; }
-  return session_->sync_regions(error);
+  if (session_) return session_->refresh_session(std::move(confirm));
+  SessionRefreshApplicationResult result;
+  result.error = "The native Cue Manager session is not active.";
+  return result;
+}
+
+RegionTimingApplicationResult CueManagerSessionHost::sync_regions()
+{
+  if (session_) return session_->sync_regions();
+  RegionTimingApplicationResult result;
+  result.error = "The native Cue Manager session is not active.";
+  return result;
 }
 
 CueCleanupApplicationResult CueManagerSessionHost::clear_characters(

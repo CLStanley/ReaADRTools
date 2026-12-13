@@ -124,12 +124,7 @@ void apply_region_visibility_toggle(HWND hwnd)
     show_error(hwnd, catalog.error);
     return;
   }
-  std::vector<std::string> tokens;
-  if (!catalog.show_all) {
-    for (const auto& group : catalog.groups)
-      for (const auto& target : group.targets)
-        if (target.active) tokens.push_back(target.key);
-  }
+  const auto tokens = core::active_character_filter_tokens(catalog);
   std::string error;
   if (!g_controller->apply_character_filter(tokens, hide_inactive_regions(hwnd), error))
     show_error(hwnd, error);

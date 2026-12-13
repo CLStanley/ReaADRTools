@@ -63,6 +63,7 @@ ManagerViewLoadResult ManagerViewApplicationService::load(
     session.model, loaded_preferences.preferences, effective_options,
     std::to_string(revision.revision), requested_tab);
   result.view.character_filter_selection = filter.state.encoded_selection;
+  result.view.hide_inactive_regions = filter.state.hide_inactive_regions;
   result.view.persisted_selection = selection.state.manager_selected_cue_key;
   if (filter.state.enabled()) {
     const auto lanes = core::assign_character_lanes(session.model.cues);

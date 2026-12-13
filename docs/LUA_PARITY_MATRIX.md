@@ -85,6 +85,10 @@ Focused application tests cover import preview/repository guards, and the comple
 
 ## Cue Manager table interactions
 
+The Cues surface follows the Lua action order and shows the cue source and
+visible count above the table. The selection summary shows cue ID, character,
+status, and duration to two decimal places.
+
 Both native table surfaces route double-clicks to a field-specific editor. Text
 and timing edits submit through the existing transactional mutation service.
 Status and Type use cell-anchored choice menus. Drafts bind to the cue ID and
@@ -122,6 +126,25 @@ and cursor navigation without saving cue selection or changing project data.
 Session Tools offers explicit region adoption or marker cue generation before
 editing. An empty canonical session stays empty, and a damaged session reports
 its load error.
+
+The generated Video Processor applies `VIDEO_CODE` directly. Native overlay
+refresh verifies the name, source and enabled state by reading them back from
+the host, so Cue Manager selection and edits can use the same overlay-backed
+transaction.
+
+The Cue Manager's Refresh Session action runs the same transactional rebuild
+as the Action List command. Moved generated regions prompt for confirmation
+before any project writes. Update Cues From Regions reports the number of cue
+timings adopted and identifies cues left unchanged because their regions are
+missing. A rejected inline text edit keeps its draft available to correct or
+cancel. Arrow navigation honors the Navigation Wrapping preference, while the
+Previous and Next buttons clamp at the visible endpoints.
+
+The Character Filter opens beside the cue table, showing character groups and
+the selected character's lanes. Toggling a group or lane updates the project
+filter immediately. Turning off the last lane leaves the table empty, and
+enabling every lane restores Show All. The separate filter window remains
+available from Session Tools and when the dock is too narrow for both lists.
 
 ## Persistent Cue Manager host-action extraction
 

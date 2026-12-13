@@ -25,6 +25,12 @@ public:
   bool handle_key(HWND window, HWND table, const MSG& message, CueManagerController& controller)
   {
     if (message.message != WM_KEYDOWN) return false;
+    const bool arrow = message.wParam == VK_UP || message.wParam == VK_DOWN;
+    const HWND focus = GetFocus();
+    if (arrow && (focused() || focus == table)) {
+      PostMessage(window, kNavigateMessage, message.wParam == VK_DOWN, 0);
+      return true;
+    }
     if (focused()) {
       if (message.wParam == VK_RETURN || message.wParam == VK_ESCAPE) {
         PostMessage(window, message.wParam == VK_RETURN ? kCommitMessage : kCancelMessage, 0, 0);
@@ -32,11 +38,10 @@ public:
       }
       return false;
     }
-    const HWND focus = GetFocus();
     if (focus != table && focus != window) return false;
     if (message.wParam == VK_SPACE) return controller.toggle_transport();
-    if (focus == table && (message.wParam == VK_UP || message.wParam == VK_DOWN)) {
-      PostMessage(window, kNavigateMessage, message.wParam == VK_DOWN, 0);
+    if (message.wParam == VK_ESCAPE) {
+      PostMessage(window, WM_CLOSE, 0, 0);
       return true;
     }
     return false;
@@ -44,6 +49,8 @@ public:
 
   bool active() const { return control_ != nullptr; }
   bool focused() const { return active() && GetFocus() == control_; }
+
+  void refocus() const { if (active()) SetFocus(control_); }
 
   void cancel()
   {
@@ -62,8 +69,13 @@ public:
       GetWindowText(control_, text, capacity);
     });
 #endif
+    if (value == original_) {
+      cancel();
+      return false;
+    }
+    if (!controller.edit_cell(key_, revision_, column_, value, error)) return false;
     cancel();
-    return value != original_ && controller.edit_cell(key_, revision_, column_, value, error);
+    return true;
   }
 
   bool begin(HWND window, HWND table, HWND edit, int index, int subitem,

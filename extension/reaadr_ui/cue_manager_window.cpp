@@ -19,13 +19,13 @@
 #include "cue_manager_inline_editor.hpp"
 #include "cue_manager_hover.hpp"
 #include "cue_manager_columns.hpp"
+#include "cue_manager_filter_panel.hpp"
 
 #include <algorithm>
 #include <string>
 #include <cstring>
 #include <cctype>
 #include <map>
-#include <set>
 
 namespace reaadr::ui {
 namespace {
@@ -86,7 +86,9 @@ constexpr int kCueRefresh = 48105, kCueSync = 48106, kCueRecord = 48143, kCueInf
 constexpr int kInlineEdit = 48147, kCueCharacterFilter = 48146, kHoverPopup = 48148, kDockButton = 48149;
 CueManagerHover g_hover;
 CueManagerColumns g_columns;
+CueManagerFilterPanel g_filter_panel;
 CueManagerInlineEditor g_inline_editor;
+bool g_inline_error_open = false;
 CueManagerController* g_controller = nullptr;
 // List notifications during rebuilding must not overwrite the canonical selection.
 bool g_refreshing_rows = false;
@@ -135,13 +137,10 @@ void update_editor(HWND hwnd)
   SetDlgItemText(hwnd, kEditStatus, row ? row->status.c_str() : "");
 }
 
-void update_details(HWND hwnd, int index)
+void update_details(HWND hwnd)
 {
-  if (!g_controller || index < 0 || static_cast<std::size_t>(index) >= g_controller->view().cues.rows.size()) return;
-  const auto& row = g_controller->view().cues.rows[static_cast<std::size_t>(index)];
-  const std::string details = "Selected: " + row.cue_key + " | " + row.character +
-    " | " + row.status + " | " + row.dialogue;
-  SetDlgItemText(hwnd, kDetails, details.c_str());
+  if (!g_controller) return;
+  SetDlgItemText(hwnd, kDetails, g_controller->selected_cue_summary().c_str());
   update_editor(hwnd);
 }
 
@@ -170,7 +169,8 @@ void refresh_rows(HWND hwnd)
                        kSessionFilter, kApplyEdit, kEditCueId, kEditCharacter,
                        kEditStart, kEditEnd, kEditStatus, kEditType, kEditDialogue, kEditNotes})
     EnableWindow(GetDlgItem(hwnd, id), editable);
-  SetDlgItemText(hwnd, kCueHeader, editable ? "Cues" : g_controller->preview_message());
+  SetDlgItemText(hwnd, kCueHeader, g_controller->cue_list_summary().c_str());
+  g_filter_panel.refresh(hwnd, *g_controller);
   g_hover.dismiss(GetDlgItem(hwnd, kHoverPopup));
   g_refreshing_rows = true;
   const HWND table = GetDlgItem(hwnd, kRows);
@@ -203,20 +203,22 @@ void refresh_rows(HWND hwnd)
   if (selected >= 0) {
     ListView_SetItemState(table, selected, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
     ListView_EnsureVisible(table, selected, FALSE);
-    update_details(hwnd, selected);
-  } else {
-    SetDlgItemText(hwnd, kDetails, "Selected: (none)");
-    update_editor(hwnd);
   }
+  update_details(hwnd);
   g_refreshing_rows = false;
 }
 
 void finish_inline_edit(HWND hwnd)
 {
-  if (!g_controller) return;
+  if (!g_controller || g_inline_error_open) return;
   std::string error;
   if (g_inline_editor.finish(*g_controller, error)) refresh_rows(hwnd);
-  if (!error.empty()) MessageBox(hwnd, error.c_str(), "ReaADR Cue Manager", 0);
+  if (!error.empty()) {
+    g_inline_error_open = true;
+    MessageBox(hwnd, error.c_str(), "ReaADR Cue Manager", 0);
+    g_inline_editor.refocus();
+    g_inline_error_open = false;
+  }
 }
 
 
@@ -306,10 +308,7 @@ void update_tab_details(HWND hwnd)
       details += std::to_string(index + 1) + "=" + view.preferences.quick_actions[index];
     }
   } else if (view.active_tab == "cues") {
-    std::set<std::string> characters;
-    for (const auto& row : view.cues.rows) if (!row.character.empty()) characters.insert(row.character);
-    details += " | Session: " + view.session_name + " | Cues: " +
-      std::to_string(view.total_cues) + " | Characters: " + std::to_string(characters.size());
+    details = g_controller->selected_cue_summary();
   } else if (view.active_tab == "help") {
     details += " | Select a topic below for native guidance";
   }
@@ -383,6 +382,7 @@ INT_PTR cue_manager_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
   if (message == WM_INITDIALOG) {
     g_window = hwnd;
     g_columns.initialize(hwnd);
+    g_filter_panel.initialize();
     g_columns.layout(hwnd, kColumns, 122, 1180);
     const HWND table = GetDlgItem(hwnd, kRows);
     ShowWindow(GetDlgItem(hwnd, kInlineEdit), SW_HIDE);
@@ -473,7 +473,7 @@ INT_PTR cue_manager_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
                                   LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
             g_refreshing_rows = false;
           }
-          update_details(hwnd, change->iItem);
+          update_details(hwnd);
         } else {
           // Undo the visual highlight as well as the persisted selection; the
           // refresh guard suppresses recursive notifications while rebuilding.
@@ -590,7 +590,7 @@ INT_PTR cue_manager_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
     }
     return 1;
   }
-  if (message == WM_COMMAND && (LOWORD(wparam) == kSessionFilter || LOWORD(wparam) == kCueCharacterFilter)) {
+  if (message == WM_COMMAND && LOWORD(wparam) == kSessionFilter) {
     if (g_controller) {
       g_controller->trigger_action("character_filter");
       if (!g_controller->view().error.empty())
@@ -985,8 +985,12 @@ BEGIN
   PUSHBUTTON "New Cue", kNewCue, 16, 70, 82, 20
   PUSHBUTTON "Dock", kDockButton, 390, 96, 82, 24
   PUSHBUTTON "Character Filter", kCueCharacterFilter, 16, 96, 118, 24
+  CONTROL "Hide inactive regions", CueManagerFilterPanel::kHide, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 0, 0, 1, 1
+  LTEXT "Character lanes", CueManagerFilterPanel::kLaneLabel, 0, 0, 1, 1
+  LISTBOX CueManagerFilterPanel::kGroups, 0, 0, 1, 1, WS_VSCROLL | WS_BORDER | WS_TABSTOP
+  LISTBOX CueManagerFilterPanel::kLanes, 0, 0, 1, 1, WS_VSCROLL | WS_BORDER | WS_TABSTOP
   PUSHBUTTON "Record Current Cue", kCueRecord, 884, 70, 140, 24
-  PUSHBUTTON "Cue Info", kCueInfo, 1030, 70, 90, 24
+  PUSHBUTTON "Info Panel", kCueInfo, 1030, 70, 90, 24
   PUSHBUTTON "Add Cue", kAddCue, 104, 70, 82, 20
   PUSHBUTTON "Remove Cue", kRemoveCue, 192, 70, 96, 20
   PUSHBUTTON "Update Cues From Regions", kCueSync, 300, 70, 180, 20
