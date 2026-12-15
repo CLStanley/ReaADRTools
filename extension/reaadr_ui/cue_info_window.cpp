@@ -16,6 +16,8 @@
 #include <sstream>
 #include <string>
 
+#include "popup_position.hpp"
+
 #include <reaper_plugin.h>
 #include <reaper_plugin_functions.h>
 #ifndef _WIN32
@@ -196,17 +198,15 @@ void activate_cue_info_window()
   SetForegroundWindow(g_window);
 }
 
-void restore_window_geometry(HWND hwnd)
+void restore_window_geometry(HWND hwnd, HWND owner)
 {
   if (!g_controller) return;
   const CueInfoWindowLayout saved = g_controller->load_window_layout();
-  RECT current{};
-  if (!GetWindowRect(hwnd, &current)) return;
   const int width = (std::max)(kMinWindowWidth, saved.width);
   const int height = (std::max)(kMinWindowHeight, saved.height);
-  const int x = saved.has_position ? saved.x : current.left;
-  const int y = saved.has_position ? saved.y : current.top;
-  SetWindowPos(hwnd, nullptr, x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
+  SetWindowPos(hwnd, nullptr, 0, 0, width, height,
+               SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+  center_popup(hwnd, owner, WindowCenter::Monitor);
 }
 
 void restore_window_docking(HWND hwnd)
@@ -335,7 +335,7 @@ bool handle_cue_info_command(HWND hwnd, int command, int notification)
 }
 
 #ifndef _WIN32
-INT_PTR cue_info_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM)
+INT_PTR cue_info_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
 {
   switch (message) {
     case WM_INITDIALOG: {
@@ -346,11 +346,11 @@ INT_PTR cue_info_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM)
       fill_combo(hwnd, kCharacter, g_controller->character_choices());
       fill_combo(hwnd, kStatus, core::cue_manager_status_choices());
       fill_combo(hwnd, kCueType, core::cue_manager_type_choices());
+      restore_window_geometry(hwnd, reinterpret_cast<HWND>(lparam));
       if (!g_controller->refresh()) {
         set_text(hwnd, kError, g_controller->error());
         return 1;
       }
-      restore_window_geometry(hwnd);
       restore_window_docking(hwnd);
       populate_editors(hwnd);
       SetTimer(hwnd, kTimer, 100, nullptr);
@@ -625,7 +625,8 @@ bool show_cue_info_window(CueInfoController& controller)
   g_dirty = false;
   g_close_on_save = false;
   g_loaded_key.clear();
-  g_window = CreateDialogParam(nullptr, MAKEINTRESOURCE(kDialog), nullptr, cue_info_proc, 0);
+  g_window = CreateDialogParam(nullptr, MAKEINTRESOURCE(kDialog), nullptr, cue_info_proc,
+    reinterpret_cast<LPARAM>(foreground_popup_owner()));
   if (!g_window) {
     g_controller = nullptr;
     g_close_on_save = false;
@@ -647,15 +648,13 @@ bool show_cue_info_window(CueInfoController& controller)
   const CueInfoWindowLayout layout = g_controller->load_window_layout();
   const int width = (std::max)(kMinWindowWidth, layout.width);
   const int height = (std::max)(kMinWindowHeight, layout.height);
-  const int x = layout.has_position ? layout.x : CW_USEDEFAULT;
-  const int y = layout.has_position ? layout.y : CW_USEDEFAULT;
   HWND owner = GetForegroundWindow();
   HWND hwnd = CreateWindowExW(
     WS_EX_DLGMODALFRAME,
     kCueInfoWindowClass,
     L"ReaADR Cue Information",
     WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME,
-    x, y, width, height, owner, nullptr, GetModuleHandleW(nullptr), nullptr);
+    CW_USEDEFAULT, CW_USEDEFAULT, width, height, owner, nullptr, GetModuleHandleW(nullptr), nullptr);
   if (!hwnd) {
     g_controller = nullptr;
     g_close_on_save = false;
@@ -665,7 +664,7 @@ bool show_cue_info_window(CueInfoController& controller)
 
   if (g_controller->refresh()) populate_editors(hwnd);
   else set_text(hwnd, kError, g_controller->error());
-  restore_window_geometry(hwnd);
+  restore_window_geometry(hwnd, owner);
   restore_window_docking(hwnd);
   ShowWindow(hwnd, SW_SHOW);
   if (reaper::inspect_window_dock_state(hwnd).docked())

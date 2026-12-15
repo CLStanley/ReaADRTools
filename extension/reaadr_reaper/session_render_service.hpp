@@ -1,7 +1,9 @@
 #pragma once
 
+#include "reaadr_core/cue_cleanup.hpp"
 #include "reaadr_core/cue_wav.hpp"
 #include "reaadr_core/event_log.hpp"
+#include "reaadr_core/overlay_settings.hpp"
 #include "reaadr_core/region_timing_sync.hpp"
 #include "reaadr_core/session_commit.hpp"
 #include "character_filter_adapter.hpp"
@@ -70,6 +72,8 @@ public:
   SessionRenderService(core::SessionModelRepository& repository,
                        core::EventLogRepository& event_log,
                        core::CharacterFilterRepository& character_filter,
+                       core::OverlaySettingsRepository& overlays,
+                       core::ProjectStateStore& project_state,
                        ReaProject* project,
                        TrackRegionApi track_region_api,
                        RulerLaneApi ruler_lane_api,
@@ -78,6 +82,8 @@ public:
     : repository_(repository),
       event_log_(event_log),
       character_filter_(character_filter),
+      overlays_(overlays),
+      completion_(project_state),
       project_(project),
       track_region_api_(track_region_api),
       ruler_lane_api_(ruler_lane_api),
@@ -98,6 +104,8 @@ private:
   core::SessionModelRepository& repository_;
   core::EventLogRepository& event_log_;
   core::CharacterFilterRepository& character_filter_;
+  core::OverlaySettingsRepository& overlays_;
+  core::CharacterCompletionRepository completion_;
   ReaProject* project_ = nullptr;
   TrackRegionApi track_region_api_;
   RulerLaneApi ruler_lane_api_;

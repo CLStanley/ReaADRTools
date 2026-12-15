@@ -7,8 +7,8 @@
 #include <vector>
 namespace reaadr::reaper {
 struct CueCleanupApplicationApi {
-  std::function<core::ProjectRenderState(std::string* error)> inspect;
-  std::function<CueCleanupApplyResult(const core::CueCleanupPlan&, std::string* error)> apply;
+  std::function<core::ProjectRenderState(ReaProject*, std::string* error)> inspect;
+  std::function<CueCleanupApplyResult(ReaProject*, const core::CueCleanupPlan&, std::string* error)> apply;
   std::string utc_timestamp;
 };
 struct CueCleanupApplicationResult {
@@ -19,13 +19,17 @@ struct CueCleanupApplicationResult {
 class CueCleanupApplicationService {
 public:
   CueCleanupApplicationService(core::SessionModelRepository& sessions,
+                               core::ProjectStateStore& project_state,
                                TransactionApi transaction_api,
-                               CueCleanupApplicationApi api)
-    : sessions_(sessions), transaction_api_(transaction_api), api_(std::move(api)) {}
+                               CueCleanupApplicationApi api, ReaProject* project = nullptr)
+    : sessions_(sessions), project_state_(project_state), transaction_api_(transaction_api),
+      api_(std::move(api)), project_(project) {}
   CueCleanupApplicationResult clear_characters(const std::vector<std::string>& characters);
 private:
   core::SessionModelRepository& sessions_;
+  core::ProjectStateStore& project_state_;
   TransactionApi transaction_api_;
   CueCleanupApplicationApi api_;
+  ReaProject* project_;
 };
 } // namespace reaadr::reaper

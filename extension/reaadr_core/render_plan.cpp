@@ -1,4 +1,5 @@
 #include "render_plan.hpp"
+#include "character_filter.hpp"
 #include "domain_utils.hpp"
 #include "lane_assignment.hpp"
 
@@ -170,6 +171,8 @@ RenderPlanResult build_render_plan(const SessionModel& model,
     return result;
   }
 
+  std::set<std::string> protected_region_names;
+  std::set<std::string> protected_cue_keys;
   const LaneAssignmentResult lane_assignment = assign_character_lanes(model.cues, options.preroll_seconds);
   if (!lane_assignment) {
     result.error = lane_assignment.error;
@@ -183,6 +186,12 @@ RenderPlanResult build_render_plan(const SessionModel& model,
     CueRenderInfo info;
     info.cue = &cue;
     info.character = render_character_name(cue);
+    if (options.completed_character_tokens.count(character_filter_key(info.character))) {
+      // Keep existing artifacts for these cues outside stale-object cleanup.
+      protected_region_names.insert(render_region_name(cue));
+      protected_cue_keys.insert(render_cue_key(cue));
+      continue;
+    }
     if (!parse_number(field(cue, "start_time"), info.start_time) ||
         !parse_number(field(cue, "end_time"), info.end_time) ||
         info.end_time < info.start_time) {
@@ -298,6 +307,16 @@ RenderPlanResult build_render_plan(const SessionModel& model,
     }
   }
 
+  // The overlay uses this exact ownership identity. Never adopt an
+  // unrelated video track by name or change the properties of an owned one.
+  if (options.create_source_video_track &&
+      std::none_of(existing.tracks.begin(), existing.tracks.end(), [](const ExistingTrack& track) {
+        return track.role == "source_video" && track.key == "source_video";
+      })) {
+    result.plan.track_mutations.push_back({RenderMutationKind::create, 0,
+      {"source_video", "source_video", "ADR Source Video", {93, 173, 226, true}}});
+  }
+
   std::set<std::size_t> claimed_tracks;
   for (const DesiredTrack& desired : desired_tracks) {
     const ExistingTrack* match = nullptr;
@@ -354,7 +373,8 @@ RenderPlanResult build_render_plan(const SessionModel& model,
     for (const ExistingRegion& region : existing.regions) {
       if (claimed_regions.count(region.id) != 0 ||
           previously_owned_names.count(region.name) == 0 ||
-          desired_region_names.count(region.name) != 0) {
+          desired_region_names.count(region.name) != 0 ||
+          protected_region_names.count(region.name) != 0) {
         continue;
       }
       DesiredRegion stale;
@@ -397,7 +417,8 @@ RenderPlanResult build_render_plan(const SessionModel& model,
     }
     for (const ExistingCueAudioItem& item : existing.cue_audio_items) {
       const auto identity = std::make_pair(item.track_index, item.item_index);
-      if (item.role != "cue_audio" || item.cue_key.empty() || claimed_items.count(identity) != 0) continue;
+      if (item.role != "cue_audio" || item.cue_key.empty() || claimed_items.count(identity) != 0 ||
+          protected_cue_keys.count(item.cue_key) != 0) continue;
       // Duplicates for a current cue are explicitly owned and safe to remove.
       // A fully stale key additionally requires proof from the prior model.
       if (desired_cue_keys.count(item.cue_key) == 0 && previously_owned_keys.count(item.cue_key) == 0) continue;

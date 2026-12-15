@@ -2,6 +2,7 @@
 #define REAPERAPI_WANT_Main_OnCommand
 
 #include "recording_window.hpp"
+#include "reaadr_ui.hpp"
 
 #include "recording_controller.hpp"
 #include "reaadr_reaper/window_docking.hpp"
@@ -13,6 +14,8 @@
 #include <iomanip>
 #include <sstream>
 #include <string>
+
+#include "popup_position.hpp"
 
 #include <reaper_plugin.h>
 #include <reaper_plugin_functions.h>
@@ -75,16 +78,6 @@ void set_text(HWND hwnd, int id, const std::string& value)
   win32::set_dlg_item_text_utf8(hwnd, id, value);
 #else
   SetDlgItemText(hwnd, id, value.c_str());
-#endif
-}
-
-int show_message(HWND hwnd, const std::string& message,
-                 const std::string& title, UINT type)
-{
-#ifdef _WIN32
-  return win32::message_box_utf8(hwnd, message, title, type);
-#else
-  return MessageBox(hwnd, message.c_str(), title.c_str(), type);
 #endif
 }
 
@@ -160,17 +153,15 @@ void activate_recording_window()
   SetForegroundWindow(g_window);
 }
 
-void restore_window_geometry(HWND hwnd)
+void restore_window_geometry(HWND hwnd, HWND owner)
 {
   if (!g_controller) return;
   const auto saved = g_controller->load_window_layout();
-  RECT current{};
-  if (!GetWindowRect(hwnd, &current)) return;
   const int width = (std::max)(kMinWindowWidth, saved.width);
   const int height = (std::max)(kMinWindowHeight, saved.height);
-  const int x = saved.has_position ? saved.x : static_cast<int>(current.left);
-  const int y = saved.has_position ? saved.y : static_cast<int>(current.top);
-  SetWindowPos(hwnd, nullptr, x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
+  SetWindowPos(hwnd, nullptr, 0, 0, width, height,
+               SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+  center_popup(hwnd, owner, WindowCenter::Monitor);
 }
 
 void restore_window_docking(HWND hwnd)
@@ -258,7 +249,7 @@ bool handle_recording_command(HWND hwnd, int command)
 }
 
 #ifndef _WIN32
-INT_PTR recording_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM)
+INT_PTR recording_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
 {
   switch (message) {
     case WM_INITDIALOG:
@@ -268,7 +259,7 @@ INT_PTR recording_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM)
         return 1;
       }
       g_window = hwnd;
-      restore_window_geometry(hwnd);
+      restore_window_geometry(hwnd, reinterpret_cast<HWND>(lparam));
       restore_window_docking(hwnd);
       layout_recording_controls(hwnd);
       update_window(hwnd);
@@ -461,7 +452,8 @@ bool show_recording_window(RecordingController& controller)
   g_controller = &controller;
   g_controller_shutdown = false;
   g_window = CreateDialogParam(
-    nullptr, MAKEINTRESOURCE(kDialog), nullptr, recording_proc, 0);
+    nullptr, MAKEINTRESOURCE(kDialog), nullptr, recording_proc,
+    reinterpret_cast<LPARAM>(foreground_popup_owner()));
   if (!g_window) {
     shutdown_controller();
     g_controller = nullptr;
@@ -485,15 +477,13 @@ bool show_recording_window(RecordingController& controller)
   const auto layout = g_controller->load_window_layout();
   const int width = (std::max)(kMinWindowWidth, layout.width);
   const int height = (std::max)(kMinWindowHeight, layout.height);
-  const int x = layout.has_position ? layout.x : CW_USEDEFAULT;
-  const int y = layout.has_position ? layout.y : CW_USEDEFAULT;
   HWND owner = GetForegroundWindow();
   HWND hwnd = CreateWindowExW(
     WS_EX_DLGMODALFRAME,
     kRecordingWindowClass,
     L"ReaADR Record Cue",
     WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME,
-    x, y, width, height, owner, nullptr, GetModuleHandleW(nullptr), nullptr);
+    CW_USEDEFAULT, CW_USEDEFAULT, width, height, owner, nullptr, GetModuleHandleW(nullptr), nullptr);
   if (!hwnd) {
     shutdown_controller();
     g_controller = nullptr;
@@ -501,7 +491,7 @@ bool show_recording_window(RecordingController& controller)
   }
   g_window = hwnd;
 
-  restore_window_geometry(hwnd);
+  restore_window_geometry(hwnd, owner);
   restore_window_docking(hwnd);
   ShowWindow(hwnd, SW_SHOW);
   if (reaper::inspect_window_dock_state(hwnd).docked())

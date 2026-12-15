@@ -213,21 +213,24 @@ return function(ReaADR, deps)
     return state
   end
 
-  function ReaADR.init_persistent_window(window_id, title, defaults)
-    local state = ReaADR.load_window_state(window_id, defaults)
-    if state.x ~= nil and state.y ~= nil then
-      gfx.init(title, state.width, state.height, state.dock, state.x, state.y)
-    else
-      local mouse_x, mouse_y = 0, 0
-      if reaper.GetMousePosition then
-        mouse_x, mouse_y = reaper.GetMousePosition()
-      end
-      if mouse_x and mouse_y and (mouse_x ~= 0 or mouse_y ~= 0) then
-        gfx.init(title, state.width, state.height, state.dock, math.max(0, mouse_x - math.floor(state.width / 2)), math.max(0, mouse_y - 80))
-      else
-        gfx.init(title, state.width, state.height, state.dock)
+  function ReaADR.init_centered_gfx_window(title, width, height, dock)
+    dock = dock or 0
+    if dock % 2 == 0 and reaper.my_getViewport and reaper.GetMousePosition then
+      local x, y = reaper.GetMousePosition()
+      local left, top, right, bottom = reaper.my_getViewport(0, 0, 0, 0, x, y, x + 1, y + 1, true)
+      if bottom and right > left and bottom > top then
+        gfx.init(title, width, height, dock,
+          left + math.max(0, math.floor((right - left - width) / 2)),
+          top + math.max(0, math.floor((bottom - top - height) / 2)))
+        return
       end
     end
+    gfx.init(title, width, height, dock)
+  end
+
+  function ReaADR.init_persistent_window(window_id, title, defaults)
+    local state = ReaADR.load_window_state(window_id, defaults)
+    ReaADR.init_centered_gfx_window(title, state.width, state.height, state.dock)
     return state
   end
 

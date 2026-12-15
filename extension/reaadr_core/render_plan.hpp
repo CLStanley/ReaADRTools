@@ -3,6 +3,7 @@
 #include "session_model.hpp"
 
 #include <cstddef>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -165,6 +166,9 @@ struct RenderPlanOptions {
   // layer. A positive measured duration and a path enable item planning.
   std::string cue_audio_path;
   double cue_audio_duration = 0.0;
+  bool create_source_video_track = false;
+  // Completed cues stay canonical and are excluded from generated artifacts.
+  std::set<std::string> completed_character_tokens;
 };
 
 struct RenderPlanResult {

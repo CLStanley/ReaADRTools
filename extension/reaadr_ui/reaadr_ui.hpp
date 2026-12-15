@@ -16,6 +16,35 @@ namespace reaadr::ui {
 
 using MessageBoxFn = int (*)(const char*, const char*, int);
 
+#ifdef __linux__
+// REAPER's blocking dialog APIs have no placement parameter. Watch for the
+// matching foreground window while the host runs its modal message loop.
+class CenterHostDialog {
+public:
+  explicit CenterHostDialog(const char* title);
+  ~CenterHostDialog();
+  CenterHostDialog(const CenterHostDialog&) = delete;
+  CenterHostDialog& operator=(const CenterHostDialog&) = delete;
+
+private:
+  static void tick(HWND, UINT, UINT_PTR timer, DWORD);
+
+  static thread_local CenterHostDialog* active_;
+  CenterHostDialog* previous_ = nullptr;
+  std::string title_;
+  std::string caption_;
+  HWND owner_ = nullptr;
+  UINT_PTR timer_ = 0;
+};
+#else
+class CenterHostDialog {
+public:
+  explicit CenterHostDialog(const char*) {}
+};
+#endif
+
+int centered_host_message(MessageBoxFn show, const char* message, const char* title, int type);
+
 // Optional UI backend. Initialization is deliberately best-effort: a missing
 // backend must never make the REAPER extension fail to load.
 void initialize(MessageBoxFn message_box);

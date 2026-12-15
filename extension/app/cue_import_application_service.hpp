@@ -13,6 +13,7 @@ struct CueImportApplicationResult {
   core::TableParseResult parsed;
   core::CueImportResult imported;
   SessionRenderResult rendered;
+  std::size_t affected_cues = 0;
   std::string error;
 
   explicit operator bool() const { return error.empty() && static_cast<bool>(rendered); }

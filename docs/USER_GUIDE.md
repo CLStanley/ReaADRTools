@@ -10,24 +10,14 @@ organization without leaving REAPER.
 2. Restart REAPER.
 3. Use the top-level `ReaADR Tools` menu.
 
-The menu contains `Open Manager` plus four configurable quick-action slots.
-Open Manager is the main workspace. Quick actions can be changed from
-`Open Manager > Preferences` using the inline dropdowns. Open Manager can keep
-up to three manager windows open at once.
+The menu contains Cue Manager, four configurable quick actions, and
+Preferences. Open Preferences to configure the quick actions, change
+application settings, and access the other workflow sections.
 
-If you enable `Open Manager > Preferences > Remember ReaADR window layout per project`,
-ReaADR saves the size and placement of its utility windows in the current
-project so they reopen where you left them.
-
-If your desktop environment makes manual docking difficult, enable
-`Open Manager > Preferences > Open Cue Manager docked`. This opens Cue Manager
-with the dock-capable fallback window and asks REAPER to place it in the
-right-side docker programmatically. If no right-side docker exists, ReaADR uses
-an unused docker slot and asks REAPER to create and move that docker to the
-right. Existing dockers containing other tabs are not repositioned. With this
-preference off, Cue Manager opens as a floating window even when remembered
-window geometry contains an older docked position. The Cue Manager's `Dock`
-button can still dock the current window without enabling the preference.
+Enable the remember-layout preference to save the size and position of Cue
+Manager in the current project. Enable auto-docking to open Cue Manager in
+the REAPER docker. The Cue Manager's Dock button can also dock the current
+window.
 
 In the overlay settings, informational text can be switched between white and
 yellow. Cue status keeps its status color, while cue type and character labels

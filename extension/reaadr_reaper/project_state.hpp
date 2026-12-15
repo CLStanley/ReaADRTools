@@ -6,6 +6,7 @@
 #include <cstddef>
 
 class ReaProject;
+struct reaper_plugin_info_t;
 
 namespace reaadr::reaper {
 
@@ -47,5 +48,9 @@ public:
 private:
   GlobalStateApi api_;
 };
+
+// REAPER project Undo snapshots do not include SetProjExtState data by default.
+bool register_project_model_undo(reaper_plugin_info_t* plugin);
+void unregister_project_model_undo(reaper_plugin_info_t* plugin);
 
 } // namespace reaadr::reaper

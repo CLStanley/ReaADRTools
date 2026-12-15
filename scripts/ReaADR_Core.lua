@@ -1028,7 +1028,7 @@ function ReaADR.create_progress_window(title)
     closed = false,
   }
 
-  gfx.init(state.title, state.width, state.height)
+  ReaADR.init_centered_gfx_window(state.title, state.width, state.height)
   gfx.clear = 0x202020
 
   local function draw(message, current, total)

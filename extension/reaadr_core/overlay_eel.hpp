@@ -5,6 +5,7 @@
 #include "session_model.hpp"
 
 #include <cstddef>
+#include <set>
 #include <string>
 
 namespace reaadr::core {
@@ -16,6 +17,7 @@ struct OverlayEelOptions {
   std::string selected_item_cue_key;
   std::string active_overlay_cue_key;
   CharacterFilterState character_filter;
+  std::set<std::string> completed_character_tokens;
 };
 
 struct OverlayEelResult {

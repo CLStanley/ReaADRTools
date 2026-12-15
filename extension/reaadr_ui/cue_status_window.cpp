@@ -1,6 +1,7 @@
 #include "cue_status_window.hpp"
 
 #include <reaper_plugin.h>
+#include "popup_position.hpp"
 #ifdef _WIN32
 #include "win32_utf8.hpp"
 #else
@@ -21,6 +22,7 @@ INT_PTR cue_status_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM)
 {
   switch (message) {
     case WM_INITDIALOG: {
+      center_popup(hwnd, GetWindow(hwnd, GW_OWNER));
       if (!g_statuses || !g_selected_status || g_statuses->empty()) return 0;
       const HWND combo = GetDlgItem(hwnd, kStatus);
       for (const auto& status : *g_statuses)
@@ -77,7 +79,7 @@ bool choose_cue_status(const std::vector<std::string>& statuses,
   g_selected_status = &selected_status;
   selected_status.clear();
   const int result = DialogBoxParam(
-    nullptr, MAKEINTRESOURCE(kDialog), nullptr, cue_status_proc, 0);
+    nullptr, MAKEINTRESOURCE(kDialog), foreground_popup_owner(), cue_status_proc, 0);
   g_statuses = nullptr;
   g_selected_status = nullptr;
   return result == 1 && !selected_status.empty();

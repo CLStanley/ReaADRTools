@@ -37,6 +37,22 @@ SessionRenderResult SessionRenderService::commit_and_render(
     return result;
   }
 
+  const auto overlay = overlays_.load();
+  if (!overlay) {
+    result.error = overlay.error;
+    return result;
+  }
+  // Use a single project preroll for the canonical model, generated objects,
+  // and filter visibility. These all need the same overlap-lane assignment.
+  const double preroll = overlay.settings.preroll_seconds;
+  auto commit_options = options.commit;
+  commit_options.replacement.build.preroll_seconds = preroll;
+
+  const auto completed = completion_.load(cues);
+  if (!completed) {
+    result.error = completed.error;
+    return result;
+  }
   core::SessionLoadResult loaded = repository_.load();
   core::SessionModel previous_model;
   const core::SessionModel* previous_model_pointer = nullptr;
@@ -99,13 +115,14 @@ SessionRenderResult SessionRenderService::commit_and_render(
     // Keep the full model/render/filter sequence visually atomic. Narrow
     // adapters may add nested suppression scopes, which safely join this one.
     UiRefreshScope refresh(transaction_api_.prevent_ui_refresh);
-    result.commit = core::commit_session_cues(repository_, cues, options.commit);
+    result.commit = core::commit_session_cues(repository_, cues, commit_options);
     if (!result.commit) {
       result.error = result.commit.error;
       transaction.mark_failed();
     } else {
       core::RenderPlanOptions render_options = options.render;
-      render_options.preroll_seconds = options.commit.replacement.build.preroll_seconds;
+      render_options.preroll_seconds = preroll;
+      render_options.completed_character_tokens = completed.tokens;
       render_options.cue_audio_path = options.cue_audio_path;
       render_options.cue_audio_duration = cue_source.duration;
       const core::RenderPlanResult planned = core::build_render_plan(
@@ -135,7 +152,7 @@ SessionRenderResult SessionRenderService::commit_and_render(
               const core::CharacterFilterPlanResult filter_plan =
                 core::build_character_filter_plan(
                   result.commit.model, filter_state, filter_inspection.state,
-                  options.commit.replacement.build.preroll_seconds);
+                  preroll);
               if (!filter_plan) {
                 result.error = filter_plan.error;
                 derived_surfaces_applied = false;

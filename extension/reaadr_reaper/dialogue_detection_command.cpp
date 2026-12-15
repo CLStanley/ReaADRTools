@@ -22,6 +22,8 @@
 #include <string>
 #include <vector>
 
+#include "reaadr_ui/reaadr_ui.hpp"
+
 #include <reaper_plugin.h>
 #include <reaper_plugin_functions.h>
 
@@ -87,6 +89,7 @@ DialogueDetectionCommandResult run_dialogue_detection_command(ReaProject* projec
   std::array<char, 1024> input = {};
   const std::string defaults = "ADR,-42,0.25,0.35,0.05";
   std::copy(defaults.begin(), defaults.end(), input.begin());
+  const ui::CenterHostDialog placement("ReaADR Detect Dialogue");
   if (!GetUserInputs("ReaADR Detect Dialogue", 5,
                      "Character,Threshold dB,Min Speech (s),Min Silence (s),Pad (s)",
                      input.data(), static_cast<int>(input.size()))) {
@@ -97,7 +100,7 @@ DialogueDetectionCommandResult run_dialogue_detection_command(ReaProject* projec
   const auto fields = split_csv(input.data());
   if (fields.size() != 5) {
     command.error = "Dialogue detection settings must contain five values.";
-    ShowMessageBox(command.error.c_str(), "ReaADR Detect Dialogue", 0);
+    ui::centered_host_message(ShowMessageBox, command.error.c_str(), "ReaADR Detect Dialogue", 0);
     return command;
   }
 
@@ -109,14 +112,14 @@ DialogueDetectionCommandResult run_dialogue_detection_command(ReaProject* projec
       !parse_number(fields[3], detection_options.min_silence_seconds) ||
       !parse_number(fields[4], detection_options.pad_seconds)) {
     command.error = "Threshold, minimum speech, minimum silence, and pad must be numeric values.";
-    ShowMessageBox(command.error.c_str(), "ReaADR Detect Dialogue", 0);
+    ui::centered_host_message(ShowMessageBox, command.error.c_str(), "ReaADR Detect Dialogue", 0);
     return command;
   }
   if (detection_options.min_speech_seconds < 0.0 ||
       detection_options.min_silence_seconds < 0.0 ||
       detection_options.pad_seconds < 0.0) {
     command.error = "Minimum speech, minimum silence, and pad cannot be negative.";
-    ShowMessageBox(command.error.c_str(), "ReaADR Detect Dialogue", 0);
+    ui::centered_host_message(ShowMessageBox, command.error.c_str(), "ReaADR Detect Dialogue", 0);
     return command;
   }
 
@@ -124,7 +127,7 @@ DialogueDetectionCommandResult run_dialogue_detection_command(ReaProject* projec
     project, native_dialogue_detection_api(), detection_options);
   if (!detection) {
     command.error = detection.error;
-    ShowMessageBox(command.error.c_str(), "ReaADR Detect Dialogue", 0);
+    ui::centered_host_message(ShowMessageBox, command.error.c_str(), "ReaADR Detect Dialogue", 0);
     return command;
   }
 
@@ -132,7 +135,7 @@ DialogueDetectionCommandResult run_dialogue_detection_command(ReaProject* projec
   command.cue_count = preview_cues.size();
   if (preview_cues.empty()) {
     command.error = "No dialogue regions were detected with the current settings.";
-    ShowMessageBox(command.error.c_str(), "ReaADR Detect Dialogue", 0);
+    ui::centered_host_message(ShowMessageBox, command.error.c_str(), "ReaADR Detect Dialogue", 0);
     return command;
   }
 
@@ -146,7 +149,7 @@ DialogueDetectionCommandResult run_dialogue_detection_command(ReaProject* projec
   const core::SessionLoadResult existing = repository.load();
   if (!existing && existing.error != core::SessionLoadError::missing) {
     command.error = core::session_load_error_message(existing);
-    ShowMessageBox(command.error.c_str(), "ReaADR Detect Dialogue", 0);
+    ui::centered_host_message(ShowMessageBox, command.error.c_str(), "ReaADR Detect Dialogue", 0);
     return command;
   }
   if (existing && !existing.model.cues.empty()) {
@@ -155,7 +158,7 @@ DialogueDetectionCommandResult run_dialogue_detection_command(ReaProject* projec
                 << existing.model.cues.size()
                 << " cue(s). Dialogue Detection will replace the canonical cue set with "
                 << preview_cues.size() << " detected cue(s).\n\nContinue?";
-    if (ShowMessageBox(replacement.str().c_str(), "ReaADR Detect Dialogue", 4) != 6) {
+    if (ui::centered_host_message(ShowMessageBox, replacement.str().c_str(), "ReaADR Detect Dialogue", 4) != 6) {
       command.cancelled = true;
       return command;
     }
@@ -171,7 +174,7 @@ DialogueDetectionCommandResult run_dialogue_detection_command(ReaProject* projec
   }
   if (preview_cues.size() > preview_count) preview << "...\n";
   preview << "\nGenerate the full ADR session from these detected cues?";
-  if (ShowMessageBox(preview.str().c_str(), "ReaADR Detect Dialogue", 4) != 6) {
+  if (ui::centered_host_message(ShowMessageBox, preview.str().c_str(), "ReaADR Detect Dialogue", 4) != 6) {
     command.cancelled = true;
     return command;
   }
@@ -180,10 +183,10 @@ DialogueDetectionCommandResult run_dialogue_detection_command(ReaProject* projec
     command_frame_rate, empty_overlay_selection, command_refresh_overlay,
   };
   OverlayApplicationService overlay_application(
-    repository, overlay_settings, cue_selection, character_filter, overlay_api);
+    repository, overlay_settings, cue_selection, character_filter, project_state, overlay_api);
 
   SessionRenderService renderer(
-    repository, event_log, character_filter, project,
+    repository, event_log, character_filter, overlay_settings, project_state, project,
     native_track_region_api(), native_ruler_lane_api(), native_cue_audio_api(),
     native_transaction_api());
   DialogueCueGenerationApplicationService generator(renderer);
@@ -211,7 +214,7 @@ DialogueDetectionCommandResult run_dialogue_detection_command(ReaProject* projec
   const auto generated = generator.generate(detection.segments, cue_options, render_options);
   if (!generated) {
     command.error = generated.error;
-    ShowMessageBox(command.error.c_str(), "ReaADR Detect Dialogue", 0);
+    ui::centered_host_message(ShowMessageBox, command.error.c_str(), "ReaADR Detect Dialogue", 0);
     return command;
   }
 
@@ -222,7 +225,7 @@ DialogueDetectionCommandResult run_dialogue_detection_command(ReaProject* projec
           << "Cue-audio items created: " << generated.rendered.render.cue_audio.items_created;
   if (!generated.rendered.event_warning.empty())
     summary << "\n\nWarning: " << generated.rendered.event_warning;
-  ShowMessageBox(summary.str().c_str(), "ReaADR Detect Dialogue (Native)", 0);
+  ui::centered_host_message(ShowMessageBox, summary.str().c_str(), "ReaADR Detect Dialogue (Native)", 0);
   return command;
 }
 

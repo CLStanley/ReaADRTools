@@ -1,9 +1,11 @@
 #include "cue_cleanup.hpp"
 
-#include "domain_utils.hpp"
+#include "character_filter.hpp"
 
 #include <algorithm>
 #include <set>
+#include <tuple>
+#include <utility>
 
 namespace reaadr::core {
 namespace {
@@ -22,9 +24,9 @@ std::string lowercase_ascii(std::string value)
   return value;
 }
 
-std::string character_token(const std::string& character)
+std::string completion_key(const std::string& token)
 {
-  return lowercase_ascii(sanitize_token(character));
+  return CharacterCompletionRepository::kKeyPrefix + token;
 }
 
 bool track_belongs_to_character(const std::string& key, const std::set<std::string>& tokens)
@@ -56,7 +58,7 @@ CueCleanupPlanResult build_cue_cleanup_plan(
   }
   std::set<std::string> selected_tokens;
   for (const std::string& character : selected_characters) {
-    const std::string token = character_token(character);
+    const std::string token = character_filter_key(character);
     if (!token.empty()) selected_tokens.insert(token);
   }
 
@@ -72,6 +74,7 @@ CueCleanupPlanResult build_cue_cleanup_plan(
       result.error = "A selected cue has no stable generated identity.";
       return result;
     }
+    result.completed_character_tokens.insert(character_filter_key(render_character_name(cue)));
     cue_keys.insert(key);
     result.plan.cue_keys.push_back(key);
     const std::string region_name = render_region_name(cue);
@@ -102,7 +105,55 @@ CueCleanupPlanResult build_cue_cleanup_plan(
       result.plan.cue_character_tracks.push_back({track.project_index, track.key});
     }
   }
+  // Deletions shift item and track indices. Visit higher indices first.
+  std::sort(result.plan.cue_audio_items.begin(), result.plan.cue_audio_items.end(),
+    [](const auto& left, const auto& right) {
+      return std::tie(left.track_index, left.item_index) > std::tie(right.track_index, right.item_index);
+    });
+  std::sort(result.plan.cue_character_tracks.begin(), result.plan.cue_character_tracks.end(),
+    [](const auto& left, const auto& right) { return left.project_index > right.project_index; });
   return result;
+}
+
+CompletedCharactersLoadResult CharacterCompletionRepository::load(const std::vector<Fields>& cues) const
+{
+  CompletedCharactersLoadResult result;
+  std::set<std::string> tokens;
+  for (const auto& cue : cues)
+    tokens.insert(character_filter_key(render_character_name(cue)));
+  for (const auto& token : tokens) {
+    const auto stored = store_.read(SessionModelRepository::kNamespace, completion_key(token).c_str());
+    if (stored && stored.value == "1") result.tokens.insert(token);
+    else if (!stored && stored.error != StateReadError::not_found) {
+      result.error = "Could not read the completed-character flag for " + token + ".";
+      return result;
+    }
+  }
+  return result;
+}
+
+std::string CharacterCompletionRepository::mark_completed(const std::set<std::string>& tokens)
+{
+  const auto* ns = SessionModelRepository::kNamespace;
+  std::vector<std::pair<std::string, std::string>> changes;
+  for (const auto& token : tokens) {
+    const auto key = completion_key(token);
+    const auto stored = store_.read(ns, key.c_str());
+    if (!stored && stored.error != StateReadError::not_found)
+      return "Could not read the completed-character flag for " + token + ".";
+    if (stored.value != "1") changes.emplace_back(key, stored.value);
+  }
+
+  for (auto change = changes.begin(); change != changes.end(); ++change) {
+    if (store_.write(ns, change->first.c_str(), "1")) continue;
+    std::string error = "Could not save the completed-character flag " + change->first + ".";
+    for (auto restore = changes.begin(); restore != change; ++restore) {
+      if (!store_.write(ns, restore->first.c_str(), restore->second))
+        error += " Could not restore " + restore->first + ".";
+    }
+    return error;
+  }
+  return {};
 }
 
 } // namespace reaadr::core

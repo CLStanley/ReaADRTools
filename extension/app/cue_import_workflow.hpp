@@ -34,6 +34,8 @@ struct CueImportHostUi {
   std::function<bool(const std::string& title, const std::string& caption,
                      std::string& value)> prompt;
   std::function<void(const std::string& title, const std::string& message)> message;
+  // Yes commits, No edits the mapping, and Cancel leaves the project untouched.
+  std::function<int(const std::string& message)> confirm;
 };
 
 struct CueImportWorkflowRequest {

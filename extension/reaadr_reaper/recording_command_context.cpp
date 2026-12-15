@@ -31,7 +31,7 @@ RecordingCommandContext::RecordingCommandContext(ReaProject* project)
     recording_preferences_(project_state_),
     target_application_(sessions_, selections_, filters_, overlay_settings_),
     overlay_application_(
-      sessions_, overlay_settings_, selections_, filters_,
+      sessions_, overlay_settings_, selections_, filters_, project_state_,
       {[project]() { return native_project_frame_rate(project); },
        empty_overlay_selection,
        [project](const core::OverlayRefreshOptions& options, std::string* error) {

@@ -6,6 +6,7 @@
 #include <cctype>
 #include <fstream>
 #include <iterator>
+#include <set>
 #include <sstream>
 
 namespace reaadr::reaper {
@@ -74,7 +75,7 @@ std::string format_cue_import_preview_summary(
   const std::optional<core::ColumnMapping>& requested_mapping,
   const CueImportPreviewSummaryOptions& options)
 {
-  if (!preview) return preview.error;
+  if (!preview.parsed) return preview.error;
 
   const auto mapping = requested_mapping
     ? *requested_mapping : core::default_column_mapping(preview.parsed.table.headers);
@@ -103,8 +104,12 @@ std::string format_cue_import_preview_summary(
   }
   summary << "\n\nResolved mapping:\n";
   for (const auto& entry : mapping) summary << entry.first << " = " << entry.second << '\n';
-  summary << "\nValidation: " << selected_count << " cue(s) ready to import (mode: "
-          << mode_label(normalized_mode) << ").";
+  if (preview) {
+    summary << "\nValidation: " << selected_count << " cue(s) ready to import (mode: "
+            << mode_label(normalized_mode) << ").";
+  } else {
+    summary << "\nValidation: " << preview.error;
+  }
 
   if (!preview.parsed.table.rows.empty()) {
     summary << "\n\nFirst row:\n";
@@ -136,44 +141,81 @@ bool run_cue_import_workflow(
     return false;
   }
 
-  const auto requested_mapping =
-    parse_cue_import_mapping(request.serialized_mapping);
+  if (!callbacks.preview) return false;
+  const auto requested_mapping = parse_cue_import_mapping(request.serialized_mapping);
   if (!requested_mapping) {
-    ui.message(request.preview_only ? "ReaADR Import Preview" : "ReaADR Import",
-               requested_mapping.error);
+    ui.message("ReaADR Import", requested_mapping.error);
     return false;
   }
 
   auto mapping = requested_mapping.mapping;
-  if (!request.preview_only && request.serialized_mapping.empty() && ui.prompt) {
-    std::string value;
-    if (ui.prompt("ReaADR Import: Column Mapping",
-                  "Optional mapping key=column;... (blank=auto-detect)", value)) {
-      const auto prompted = parse_cue_import_mapping(value);
-      if (!prompted) {
-        ui.message("ReaADR Import", prompted.error);
-        return false;
+  auto preview = callbacks.preview(source.content, source.source_path, mapping);
+  if (!preview && !mapping && !request.persisted_mapping.empty()) {
+    auto saved = parse_cue_import_mapping(request.persisted_mapping, true).mapping;
+    if (saved) {
+      auto with_saved_mapping = callbacks.preview(source.content, source.source_path, saved);
+      if (with_saved_mapping) {
+        mapping = std::move(saved);
+        preview = std::move(with_saved_mapping);
       }
-      mapping = prompted.mapping;
-    } else if (!request.persisted_mapping.empty()) {
-      mapping = parse_cue_import_mapping(request.persisted_mapping, true).mapping;
     }
   }
 
-  const auto characters =
-    parse_cue_import_characters(request.serialized_characters);
   const std::string mode = normalize_cue_import_mode(request.mode);
-
-  if (request.preview_only) {
-    if (!callbacks.preview) return false;
-    const auto preview = callbacks.preview(source.content, source.source_path, mapping);
-    if (!preview) {
-      ui.message("ReaADR Import Preview", preview.error);
-      return false;
+  auto characters = parse_cue_import_characters(request.serialized_characters);
+  for (;;) {
+    const auto summary = format_cue_import_preview_summary(preview, mapping, {mode, characters});
+    if (request.preview_only || !preview.parsed) {
+      ui.message("ReaADR Import Preview", summary);
+      return request.preview_only && static_cast<bool>(preview.parsed);
     }
-    ui.message("ReaADR Import Preview",
-               format_cue_import_preview_summary(preview, mapping, {mode, characters}));
-    return true;
+
+    if (preview && !preview.imported.cues.empty()) {
+      if (mode == "selected" || mode == "update") {
+        std::set<std::string> available;
+        for (const auto& cue : preview.imported.cues) available.insert(cue.at("character"));
+        std::string choices;
+        for (const auto& character : available) {
+          if (!choices.empty()) choices += "; ";
+          choices += character;
+        }
+        std::string value = request.serialized_characters;
+        for (;;) {
+          ui.message("ReaADR Import Characters", "Characters in this sheet:\n\n" + choices);
+          if (!ui.prompt || !ui.prompt("ReaADR Import Characters", "Character names separated by semicolons", value))
+            return false;
+          characters = parse_cue_import_characters(value);
+          if (!characters.empty() && std::all_of(characters.begin(), characters.end(),
+              [&](const std::string& character) { return available.count(character) != 0; }))
+            break;
+          ui.message("ReaADR Import Characters", "Enter one or more character names from this sheet.");
+        }
+      }
+      if (!ui.confirm) return false;
+      const auto review = format_cue_import_preview_summary(preview, mapping, {mode, characters});
+      const int choice = ui.confirm(review + "\n\nYes: import these cues. No: edit the column mapping.");
+      if (choice == 6) break;
+      if (choice != 7) return false;
+    } else {
+      ui.message("ReaADR Import Preview", summary);
+      if (preview) return false;
+    }
+
+    auto suggested = mapping.value_or(core::default_column_mapping(preview.parsed.table.headers));
+    std::string value = serialize_mapping(suggested);
+    if (value.empty()) value = "cue_id=;character=;start=;end=";
+    for (;;) {
+      if (!ui.prompt || !ui.prompt("ReaADR Import Column Mapping",
+          "Field=header pairs separated by semicolons (blank uses automatic mapping)", value)) return false;
+      auto corrected = parse_cue_import_mapping(value);
+      if (!corrected) {
+        ui.message("ReaADR Import Column Mapping", corrected.error);
+        continue;
+      }
+      mapping = std::move(corrected.mapping);
+      break;
+    }
+    preview = callbacks.preview(source.content, source.source_path, mapping);
   }
 
   if (!callbacks.import) return false;
@@ -184,9 +226,9 @@ bool run_cue_import_workflow(
     return false;
   }
 
-  if (applied_mapping) *applied_mapping = serialize_mapping(mapping);
+  if (applied_mapping) *applied_mapping = serialize_mapping(preview.imported.mapping);
   std::ostringstream summary;
-  summary << "Imported " << imported.imported.cues.size() << " cue(s) from "
+  summary << "Imported " << imported.affected_cues << " cue(s) from "
           << source.source_path << ".\n\nTracks created: "
           << imported.rendered.render.tracks_and_regions.tracks_created
           << "\nRegions created: "

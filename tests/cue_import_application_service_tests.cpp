@@ -51,8 +51,9 @@ struct ImportFixture {
   reaadr::core::SessionModelRepository repository{store};
   reaadr::core::EventLogRepository events{store};
   reaadr::core::CharacterFilterRepository character_filter{store};
+  reaadr::core::OverlaySettingsRepository overlays{store};
   reaadr::reaper::SessionRenderService renderer{
-    repository, events, character_filter, nullptr, {}, {}, {}, {}};
+    repository, events, character_filter, overlays, store, nullptr, {}, {}, {}, {}};
 
   reaadr::reaper::CueImportApplicationService service(double frame_rate = 24.0)
   {
@@ -129,6 +130,19 @@ void test_import_preview_summary()
         "preview summary applies selected-character filtering");
   check(summary.find("Resolved mapping:") != std::string::npos,
         "preview summary exposes resolved mapping");
+
+  const auto unmapped = service.preview_content(
+    "Reference,Role,Begin,Finish\nA1,Actor,1,2\n", "custom.csv", std::nullopt);
+  const auto unmapped_summary = reaadr::reaper::format_cue_import_preview_summary(unmapped, std::nullopt);
+  check(!unmapped && unmapped_summary.find("reference, role, begin, finish") != std::string::npos &&
+          unmapped_summary.find("missing required column mapping") != std::string::npos,
+        "custom sheets expose detected headers and mapping errors before import");
+
+  const auto spreadsheet = service.preview_content(
+    "\"Cue Number\"\t\"Actor\"\t\"In Time\"\t\"Out Time\"\t\"Dialogue, Line, Text, Notes, Words\"\n"
+    "A1\tActor\t1\t2\tHello\n", "sheet.xlsx", std::nullopt);
+  check(spreadsheet && spreadsheet.parsed.table.delimiter == '\t',
+        "worksheet conversion uses TSV even with comma-heavy headers");
 }
 
 void test_preview_and_repository_guards()

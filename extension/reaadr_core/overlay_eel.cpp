@@ -217,6 +217,9 @@ OverlayEelResult build_overlay_eel(const SessionModel& model, const OverlayEelOp
   cues.reserve(model.cues.size());
   for (std::size_t index = 0; index < model.cues.size(); ++index) {
     const Fields& cue = model.cues[index];
+    std::string character = trim_ascii(field(cue, "character"));
+    if (character.empty()) character = "Unassigned";
+    if (options.completed_character_tokens.count(character_filter_key(character))) continue;
     CueView view;
     view.cue = &cue;
     view.input_index = index;
@@ -231,8 +234,6 @@ OverlayEelResult build_overlay_eel(const SessionModel& model, const OverlayEelOp
       result.error = "Cue " + view.key + " has invalid overlay timing.";
       return result;
     }
-    std::string character = trim_ascii(field(cue, "character"));
-    if (character.empty()) character = "Unassigned";
     if (options.character_filter.hide_inactive_regions && options.character_filter.enabled() &&
         !character_lane_is_active(options.character_filter, character, lanes[index])) {
       continue;

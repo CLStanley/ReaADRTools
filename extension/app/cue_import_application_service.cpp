@@ -44,11 +44,13 @@ CueImportApplicationResult CueImportApplicationService::import_content(
     return result;
   }
 
+  const std::size_t source_count = result.imported.cues.size();
   const ScriptIdentity script = derive_native_script_identity(source_path, result.imported.cues);
   annotate_imported_cues(result.imported.cues, script);
 
   const std::string normalized_mode = normalize_cue_import_mode(mode);
   if (normalized_mode == "all") {
+    result.affected_cues = source_count;
     if (!repository_) {
       result.error = "Native full import requires a canonical session repository.";
       return result;
@@ -105,35 +107,39 @@ CueImportApplicationResult CueImportApplicationService::import_content(
     }
 
     const auto loaded = repository_->load();
-    if (!loaded) {
+    if (!loaded && loaded.error != core::SessionLoadError::missing) {
       result.error = core::session_load_error_message(loaded);
       return result;
     }
-
-    for (const auto& existing : loaded.model.cues) {
-      if (cue_field(existing, "script_id") != script.script_id) continue;
-      const std::string existing_character = cue_field(existing, "character");
-      if (std::find(characters.begin(), characters.end(), existing_character) != characters.end()) {
-        result.error = "Character " + existing_character +
-          " is already imported from this script. Use Update Existing Import instead.";
-        return result;
+    result.affected_cues = selected.size();
+    if (!loaded) {
+      result.imported.cues = std::move(selected);
+    } else {
+      for (const auto& existing : loaded.model.cues) {
+        if (cue_field(existing, "script_id") != script.script_id) continue;
+        const std::string existing_character = cue_field(existing, "character");
+        if (std::find(characters.begin(), characters.end(), existing_character) != characters.end()) {
+          result.error = "Character " + existing_character +
+            " is already imported from this script. Use Update Existing Import instead.";
+          return result;
+        }
       }
-    }
 
-    std::vector<core::Fields> merged = loaded.model.cues;
-    std::set<std::string> existing_keys;
-    for (const auto& cue : merged) existing_keys.insert(core::render_cue_key(cue));
-    for (const auto& incoming : selected) {
-      const std::string key = core::render_cue_key(incoming);
-      if (existing_keys.count(key) != 0) {
-        result.error = "Cue " + key +
-          " already exists in the canonical session. Use Update Existing Import to replace imported cue data.";
-        return result;
+      std::vector<core::Fields> merged = loaded.model.cues;
+      std::set<std::string> existing_keys;
+      for (const auto& cue : merged) existing_keys.insert(core::render_cue_key(cue));
+      for (const auto& incoming : selected) {
+        const std::string key = core::render_cue_key(incoming);
+        if (existing_keys.count(key) != 0) {
+          result.error = "Cue " + key +
+            " already exists in the canonical session. Use Update Existing Import to replace imported cue data.";
+          return result;
+        }
+        merged.push_back(incoming);
+        existing_keys.insert(key);
       }
-      merged.push_back(incoming);
-      existing_keys.insert(key);
+      result.imported.cues = std::move(merged);
     }
-    result.imported.cues = std::move(merged);
   } else if (normalized_mode == "update") {
     if (!repository_) {
       result.error = "Native update import requires a canonical session repository.";
@@ -197,13 +203,14 @@ CueImportApplicationResult CueImportApplicationService::import_content(
         std::find(characters.begin(), characters.end(), existing_character) != characters.end();
       if (!(same_script && selected_character)) merged.push_back(existing);
     }
+    result.affected_cues = incoming_cues.size();
     merged.insert(merged.end(), incoming_cues.begin(), incoming_cues.end());
     result.imported.cues = std::move(merged);
   } else {
     result.error = "Unsupported native import mode: " + mode;
     return result;
   }
-  if (result.imported.cues.empty()) {
+  if (result.affected_cues == 0) {
     result.error = "No cues remain after applying the native import selection.";
     return result;
   }

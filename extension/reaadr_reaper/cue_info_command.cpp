@@ -91,7 +91,7 @@ struct CueInfoWindowSession {
       preferences(project_state),
       targets(sessions, selections, filters, overlay_settings),
       info(targets, bound_project, native_cue_take_count_api()),
-      overlay(sessions, overlay_settings, selections, filters,
+      overlay(sessions, overlay_settings, selections, filters, project_state,
               {[bound_project]() { return native_project_frame_rate(bound_project); },
                empty_overlay_selection,
                [bound_project](const core::OverlayRefreshOptions& options, std::string* error) {
@@ -101,11 +101,11 @@ struct CueInfoWindowSession {
                  if (!refreshed && error) *error = refreshed.error;
                  return static_cast<bool>(refreshed);
                }}),
-      renderer(sessions, event_log, filters, bound_project,
+      renderer(sessions, event_log, filters, overlay_settings, project_state, bound_project,
                native_track_region_api(), native_ruler_lane_api(), native_cue_audio_api(),
                native_transaction_api()),
       render_options(make_cue_info_render_options(overlay, bound_project)),
-      mutations(sessions, overlay_settings, selections, renderer, render_options,
+      mutations(sessions, selections, renderer, render_options,
                 {native_utc_timestamp, command_frame_rate}),
       navigation_api{GetPlayState, GetPlayPosition, GetCursorPosition, SetEditCurPos},
       controller(info, mutations, sessions, selections, preferences, project_state, navigation_api,

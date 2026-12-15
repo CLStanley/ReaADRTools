@@ -121,25 +121,8 @@ std::vector<NativeMenuAction> g_actions = {
   {"Quick Action 4", 0},
 };
 
-// This action is native; the shared menu helpers only require its label and
-// command ID, so there is intentionally no script path.
-NativeMenuAction g_validate_session_action = {"Validate Session Model (Native Preview)", 0};
-
-NativeMenuAction g_refresh_overlay_action = {"Refresh Video Overlay (Native)", 0};
-NativeMenuAction g_refresh_session_action = {"Refresh Session (Native)", 0};
-NativeMenuAction g_update_cues_from_regions_action = {"Update Cues From Regions (Native)", 0};
-NativeMenuAction g_clear_character_cues_action = {"Clear Character Cues (Native)", 0};
-NativeMenuAction g_character_filter_action = {"Character Filter (Native)", 0};
-NativeMenuAction g_next_cue_action = {"Next Cue (Native)", 0};
-NativeMenuAction g_previous_cue_action = {"Previous Cue (Native)", 0};
-NativeMenuAction g_jump_to_cue_action = {"Jump To Cue (Native)", 0};
-// The stable native command now owns the public Manager launch. The Lua
-// launcher remains in the repository as a parity reference and upgrade target,
-// but is no longer registered as the active Open Manager action.
-NativeMenuAction g_cue_manager_action = {"Open Manager", 0};
-NativeMenuAction g_import_cue_sheet_action = {"Import Cue Sheet (Native)", 0};
-NativeMenuAction g_preferences_action = {"Preferences (Native Preview)", 0};
-NativeMenuAction g_ui_test_action = {"Native UI Test Window (C++)", 0};
+NativeMenuAction g_cue_manager_action = {"Cue Manager", 0};
+NativeMenuAction g_preferences_action = {"Preferences", 0};
 
 // Upgrade-only paths used to remove ReaScript registrations left by older
 // ReaADR releases. These files are not registered or executed by the native
@@ -272,19 +255,6 @@ void retire_legacy_script_registrations()
   }
 }
 
-void add_menu_item(HMENU menu, int position, const NativeMenuAction& action)
-{
-  if (!action.command_id || !g_insert_menu_item) return;
-
-  MENUITEMINFO item = {};
-  item.cbSize = sizeof(item);
-  item.fMask = MIIM_TYPE | MIIM_ID;
-  item.fType = MFT_STRING;
-  item.wID = static_cast<UINT>(action.command_id);
-  item.dwTypeData = const_cast<char*>(action.label);
-  g_insert_menu_item(menu, position, TRUE, &item);
-}
-
 std::string quick_action_label(int slot)
 {
   if (!GetExtState) return "Quick Action " + std::to_string(slot);
@@ -378,10 +348,10 @@ reaadr::reaper::TransactionApi native_session_transaction_api()
   };
 }
 
-reaadr::core::ProjectRenderState native_cleanup_inspect(std::string* error)
+reaadr::core::ProjectRenderState native_cleanup_inspect(ReaProject* project, std::string* error)
 {
   const auto inspected = reaadr::reaper::inspect_complete_render_state(
-    nullptr, native_track_region_api(), native_ruler_lane_api(), native_cue_audio_api());
+    project, native_track_region_api(), native_ruler_lane_api(), native_cue_audio_api());
   if (!inspected && error) *error = inspected.error;
   return inspected.state;
 }
@@ -394,10 +364,10 @@ bool native_delete_cleanup_track(ReaProject*, MediaTrack* track)
 }
 
 reaadr::reaper::CueCleanupApplyResult native_cleanup_apply(
-  const reaadr::core::CueCleanupPlan& plan, std::string* error)
+  ReaProject* project, const reaadr::core::CueCleanupPlan& plan, std::string* error)
 {
   const auto applied = reaadr::reaper::apply_cue_cleanup_plan_transactionally(
-    nullptr, {
+    project, {
       CountTracks, GetTrack, GetSetMediaTrackInfo_String, CountTrackMediaItems,
       GetTrackMediaItem, GetSetMediaItemInfo_String, DeleteTrackMediaItem, native_delete_cleanup_track,
       CountProjectMarkers, EnumProjectMarkers3, DeleteProjectMarker,
@@ -583,30 +553,28 @@ bool detect_dialogue_segments(double threshold_db,
   return true;
 }
 
-void add_menu_item_with_label(HMENU menu, int position, const NativeMenuAction& action, const std::string& label)
+void add_menu_item(HMENU menu, int position, const reaadr::reaper::NativeMenuEntry& entry)
 {
-  if (!action.command_id || !g_insert_menu_item) return;
+  if (!entry.command_id || !g_insert_menu_item) return;
 
   MENUITEMINFO item = {};
   item.cbSize = sizeof(item);
   item.fMask = MIIM_TYPE | MIIM_ID;
   item.fType = MFT_STRING;
-  item.wID = static_cast<UINT>(action.command_id);
-  item.dwTypeData = const_cast<char*>(label.c_str());
+  item.wID = static_cast<UINT>(entry.command_id);
+  item.dwTypeData = const_cast<char*>(entry.label.c_str());
   g_insert_menu_item(menu, position, TRUE, &item);
 }
 
-void update_menu_item_label(HMENU menu, int position, const NativeMenuAction& action, const std::string& label)
+void update_menu_item_label(HMENU menu, const reaadr::reaper::NativeMenuEntry& entry)
 {
-  if (!action.command_id || !g_set_menu_item_info) return;
-
+  if (!entry.command_id || !g_set_menu_item_info) return;
   MENUITEMINFO item = {};
   item.cbSize = sizeof(item);
-  item.fMask = MIIM_TYPE | MIIM_ID;
+  item.fMask = MIIM_TYPE;
   item.fType = MFT_STRING;
-  item.wID = static_cast<UINT>(action.command_id);
-  item.dwTypeData = const_cast<char*>(label.c_str());
-  g_set_menu_item_info(menu, static_cast<UINT>(position), TRUE, &item);
+  item.dwTypeData = const_cast<char*>(entry.label.c_str());
+  g_set_menu_item_info(menu, static_cast<UINT>(entry.command_id), FALSE, &item);
 }
 
 void hook_custom_menu(const char* menu_id, void* menu, int flag)
@@ -625,38 +593,23 @@ void hook_custom_menu(const char* menu_id, void* menu, int flag)
     return;
   }
 
-  // Preserve the existing REAPER menu order and delegate position decisions
-  // to the platform-independent native menu planner.
+  // Refresh labels by command ID so user customization keeps its order.
   std::vector<reaadr::reaper::NativeMenuEntry> entries;
-  entries.reserve(g_actions.size() + 11);
+  entries.reserve(g_actions.size() + 1);
   entries.push_back({g_cue_manager_action.command_id, g_cue_manager_action.label});
   for (std::size_t slot = 1; slot < g_actions.size(); ++slot)
     entries.push_back({g_actions[slot].command_id, quick_action_label(static_cast<int>(slot))});
-  const std::array<const NativeMenuAction*, 11> workflow_actions = {{
-    &g_validate_session_action,
-    &g_refresh_overlay_action,
-    &g_refresh_session_action,
-    &g_update_cues_from_regions_action,
-    &g_clear_character_cues_action,
-    &g_character_filter_action,
-    &g_next_cue_action,
-    &g_previous_cue_action,
-    &g_jump_to_cue_action,
-    &g_import_cue_sheet_action,
-    &g_preferences_action,
-  }};
-  for (const NativeMenuAction* action : workflow_actions)
-    entries.push_back({action->command_id, action->label});
+  entries.push_back({g_preferences_action.command_id, g_preferences_action.label});
 
-  const auto steps = reaadr::reaper::plan_native_menu(
-    entries, existing_items, g_set_menu_item_info != nullptr);
-  for (const auto& step : steps) {
-    NativeMenuAction action = {step.entry.label.c_str(), step.entry.command_id};
-    if (step.operation == reaadr::reaper::NativeMenuOperation::update)
-      update_menu_item_label(hmenu, step.position, action, step.entry.label);
-    else
-      add_menu_item_with_label(hmenu, step.position, action, step.entry.label);
+  if (flag == 1) {
+    for (const auto& entry : entries)
+      update_menu_item_label(hmenu, entry);
+    return;
   }
+
+  const auto steps = reaadr::reaper::plan_native_menu(entries, 0, false);
+  for (const auto& step : steps)
+    add_menu_item(hmenu, existing_items + step.position, step.entry);
 }
 
 void load_menu_functions()
@@ -676,6 +629,9 @@ void load_menu_functions()
   g_get_menu_item_count = [](HMENU menu) -> int { return GetMenuItemCount(menu); };
   g_insert_menu_item = [](HMENU menu, int position, BOOL by_position, MENUITEMINFO* item) {
     InsertMenuItem(menu, position, by_position, item);
+  };
+  g_set_menu_item_info = [](HMENU menu, UINT item, BOOL by_position, MENUITEMINFO* info) -> BOOL {
+    return SetMenuItemInfo(menu, static_cast<int>(item), by_position, info);
   };
 #endif
   log_line(std::string("CreatePopupMenu available: ") + (g_create_popup_menu ? "yes" : "no"));
@@ -808,19 +764,8 @@ bool bind_migrated_action_ids(reaper_plugin_info_t* plugin)
 {
   if (!plugin || !plugin->GetFunc) return false;
   const auto& ids = reaadr::reaper::workflow_action_ids();
-  g_validate_session_action.command_id = ids.validate_session;
-  g_refresh_overlay_action.command_id = ids.refresh_overlay;
-  g_refresh_session_action.command_id = ids.refresh_session;
-  g_update_cues_from_regions_action.command_id = ids.update_cues_from_regions;
-  g_clear_character_cues_action.command_id = ids.clear_character_cues;
-  g_character_filter_action.command_id = ids.character_filter;
-  g_next_cue_action.command_id = ids.next_cue;
-  g_previous_cue_action.command_id = ids.previous_cue;
-  g_jump_to_cue_action.command_id = ids.jump_to_cue;
   g_cue_manager_action.command_id = ids.cue_manager;
-  g_import_cue_sheet_action.command_id = ids.import_cue_sheet;
   g_preferences_action.command_id = ids.preferences;
-  g_ui_test_action.command_id = ids.ui_test;
 
   using NamedCommandLookupFn = int (*)(const char*);
   auto lookup = reinterpret_cast<NamedCommandLookupFn>(plugin->GetFunc("NamedCommandLookup"));
@@ -839,7 +784,7 @@ bool bind_migrated_action_ids(reaper_plugin_info_t* plugin)
   }
   for (std::size_t index = 0; index < quick_ids.size(); ++index)
     g_actions[index + 1].command_id = quick_ids[index];
-  log_line("Bound native workflow and Quick Action command IDs to the ReaADR menu.");
+  log_line("Bound Cue Manager, Preferences and Quick Action command IDs to the ReaADR menu.");
   return true;
 }
 

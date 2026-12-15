@@ -52,7 +52,6 @@ public:
   CueManagerSession& operator=(const CueManagerSession&) = delete;
 
   bool reload(bool opening = false) { return controller_.reload(opening); }
-  bool show();
   CueImportPreviewResult preview_import_content(
     const std::string& content,
     const std::string& source_path,
@@ -97,7 +96,6 @@ private:
   CueManagerApplicationApi mutation_api_;
   CueManagerApplicationService mutations_;
   CueCleanupApplicationApi cleanup_api_;
-  CueCleanupApplicationService cleanup_;
   CueNavigationApi navigation_api_;
   ui::CueManagerController controller_;
   std::function<double()> frame_rate_;
@@ -105,7 +103,7 @@ private:
 
 class CueManagerSessionHost final {
 public:
-  bool open_or_activate(CueManagerSessionConfig config, std::string& error);
+  bool open_or_activate(CueManagerSessionConfig config, std::string& error, bool preferences = false);
   CueImportPreviewResult preview_import_content(
     const std::string& content,
     const std::string& source_path,
@@ -124,6 +122,8 @@ public:
   core::SessionLoadResult load_session() const;
   bool shutdown(std::string* error = nullptr);
   bool has_session() const { return static_cast<bool>(session_); }
+  bool has_session_for(ReaProject* project) const
+  { return session_ && session_->project() == project; }
   CueManagerSession* session() { return session_.get(); }
   const CueManagerSession* session() const { return session_.get(); }
 

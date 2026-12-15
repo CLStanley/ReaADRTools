@@ -1,6 +1,8 @@
 #include "session_refresh_application_service.hpp"
 #include "reaadr_core/region_timing_sync.hpp"
 
+#include <algorithm>
+
 namespace reaadr::reaper {
 
 SessionRefreshApplicationResult SessionRefreshApplicationService::refresh(
@@ -19,7 +21,14 @@ SessionRefreshApplicationResult SessionRefreshApplicationService::refresh(
     if (!current) { result.error = current.error; return result; }
     // Reuse exact generated-name ownership and timing tolerance from Update
     // Cues From Regions, but discard its proposed cues: refresh stays model-first.
-    const auto drift = core::sync_cue_timings_from_regions(loaded.model, current.state.regions);
+    const auto completed = completion_.load(loaded.model.cues);
+    if (!completed) { result.error = completed.error; return result; }
+    auto active_model = loaded.model;
+    auto& active_cues = active_model.cues;
+    active_cues.erase(std::remove_if(active_cues.begin(), active_cues.end(), [&](const auto& cue) {
+      return completed.tokens.count(core::character_filter_key(core::render_character_name(cue))) != 0;
+    }), active_cues.end());
+    const auto drift = core::sync_cue_timings_from_regions(active_model, current.state.regions);
     if (!drift) { result.error = drift.error; return result; }
     result.modified_regions = drift.changed_cues;
     if (result.modified_regions != 0 &&

@@ -36,9 +36,9 @@ extension unregisters them as public actions to keep REAPER's Action List clean.
 The native-preview validation action is the first public workflow action that
 runs entirely in C++; it reads and validates the same canonical project model
 without modifying the session.
-Quick actions are configured from `Open Manager > Preferences` with inline
-dropdowns. Overlay settings are available directly in `Open Manager > Video
-Overlays`.
+The ReaADR Tools menu contains Cue Manager, four quick actions, and Preferences.
+Open Preferences from that menu to configure quick actions and access Overlay
+settings.
 
 The manager launcher supports up to three concurrent ReaADR manager windows.
 

@@ -32,18 +32,11 @@ bool CueManagerApplicationService::synchronize(
   const std::string& selected_cue_key,
   CueManagerApplicationResult& result)
 {
-  const core::OverlaySettingsLoadResult overlay = overlay_settings_.load();
-  if (!overlay) {
-    result.error = overlay.error;
-    return false;
-  }
-
   SessionRenderOptions render = render_options_;
   render.commit.replacement.last_operation = last_operation;
   render.commit.replacement.build.cues_modified = true;
   render.commit.replacement.build.tracks_modified = true;
   render.commit.replacement.build.regions_modified = true;
-  render.commit.replacement.build.preroll_seconds = overlay.settings.preroll_seconds;
   render.commit.snapshot_label = snapshot_label;
   render.undo_description = undo_description;
   render.commit_event_type = event_type;

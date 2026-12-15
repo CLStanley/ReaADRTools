@@ -1,9 +1,11 @@
 #include "character_filter_window.hpp"
+#include "reaadr_ui.hpp"
 
 #include "cue_manager_controller.hpp"
 #include "cue_manager_ui_contract.hpp"
 
 #include <reaper_plugin.h>
+#include "popup_position.hpp"
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -21,7 +23,8 @@
 namespace reaadr::ui {
 namespace {
 
-constexpr int kDialog = 48200;
+// SWELL shares dialog resources across the extension.
+constexpr int kDialog = 48250;
 constexpr int kItems = 48201;
 constexpr int kShowAll = 48202;
 constexpr int kToggle = 48203;
@@ -51,7 +54,7 @@ void show_error(HWND hwnd, const std::string& value)
 #ifdef _WIN32
   win32::message_box_utf8(hwnd, value, "ReaADR Character Filter", MB_OK | MB_ICONERROR);
 #else
-  MessageBox(hwnd, value.c_str(), "ReaADR Character Filter", 0);
+  show_message(hwnd, value.c_str(), "ReaADR Character Filter", 0);
 #endif
 }
 
@@ -135,6 +138,7 @@ void apply_region_visibility_toggle(HWND hwnd)
 INT_PTR character_filter_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM)
 {
   if (message == WM_INITDIALOG) {
+    center_popup(hwnd, GetWindow(hwnd, GW_OWNER));
     if (g_controller) {
       const auto state = g_controller->character_filter_state();
       if (state)
@@ -282,6 +286,7 @@ bool show_win32_character_filter_window()
     L"ReaADR Character Filter", WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU,
     CW_USEDEFAULT, CW_USEDEFAULT, 548, 500, owner, nullptr, instance, nullptr);
   if (!window) return false;
+  center_popup(window, owner);
 
   if (owner) EnableWindow(owner, FALSE);
   ShowWindow(window, SW_SHOW);
@@ -308,7 +313,7 @@ bool show_character_filter_window(CueManagerController& controller)
   g_controller = &controller;
   g_items.clear();
 #ifndef _WIN32
-  const int result = DialogBoxParam(nullptr, MAKEINTRESOURCE(kDialog), nullptr,
+  const int result = DialogBoxParam(nullptr, MAKEINTRESOURCE(kDialog), foreground_popup_owner(),
                                     character_filter_proc, 0);
   const bool shown = result >= 0;
 #else

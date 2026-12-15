@@ -123,6 +123,12 @@ bool CueManagerController::reload_if_project_changed(bool& changed)
     view_.character_filter_selection != filter.state.encoded_selection ||
     view_.hide_inactive_regions != filter.state.hide_inactive_regions ||
     view_.persisted_selection != selection.state.manager_selected_cue_key;
+  if (!changed && filter.state.enabled()) {
+    core::OverlaySettingsRepository overlays(project_state_);
+    const auto overlay = overlays.load();
+    if (!overlay) { view_.error = overlay.error; return false; }
+    changed = view_.preferences.overlay.preroll_seconds != overlay.settings.preroll_seconds;
+  }
   return !changed || reload();
 }
 
@@ -134,15 +140,9 @@ void CueManagerController::trigger_import(const std::string& mapping, bool previ
     view_.error = "The native cue-sheet import workflow is unavailable.";
     return;
   }
+  const std::string revision = view_.revision;
   trigger_import_(mapping, preview, mode, characters);
-  if (!preview) reload();
-}
-
-std::string CueManagerController::last_import_mapping() const
-{
-  const auto value = project_state_.read(core::SessionModelRepository::kNamespace,
-                                         "import_mapping_last");
-  return value ? value.value : std::string();
+  if (!preview && reload() && revision != view_.revision) set_tab("cues");
 }
 
 bool CueManagerController::save_preferences(

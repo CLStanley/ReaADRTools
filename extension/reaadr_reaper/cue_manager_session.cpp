@@ -55,6 +55,7 @@ SessionRenderOptions CueManagerSession::make_render_options(
   SessionRenderOptions options;
   options.cue_audio_path = cue_audio_path;
   options.event.source = "native_cue_manager";
+  options.render.create_source_video_track = true;
   options.refresh_overlay = [&overlay](std::string* error) {
     const auto refreshed = overlay.refresh();
     if (!refreshed && error) *error = refreshed.error;
@@ -71,24 +72,19 @@ CueManagerSession::CueManagerSession(CueManagerSessionConfig config)
     event_log_(project_state_),
     character_filter_(project_state_), overlay_settings_(project_state_), cue_selection_(project_state_),
     overlay_api_(resolve_overlay_api(config.project, std::move(config.overlay_api))),
-    overlay_application_(repository_, overlay_settings_, cue_selection_, character_filter_, overlay_api_),
-    renderer_(repository_, event_log_, character_filter_, config.project, native_track_region_api(),
+    overlay_application_(repository_, overlay_settings_, cue_selection_, character_filter_, project_state_, overlay_api_),
+    renderer_(repository_, event_log_, character_filter_, overlay_settings_, project_state_, config.project, native_track_region_api(),
               native_ruler_lane_api(), native_cue_audio_api(), native_transaction_api()),
     render_options_(make_render_options(overlay_application_, config.cue_audio_path.empty()
       ? native_project_cue_audio_path(config.project) : config.cue_audio_path)),
     mutation_api_(resolve_mutation_api(config.project, std::move(config.mutation_api))),
-    mutations_(repository_, overlay_settings_, cue_selection_, renderer_, render_options_, mutation_api_),
-    cleanup_api_(std::move(config.cleanup_api)), cleanup_(repository_, native_transaction_api(), cleanup_api_),
+    mutations_(repository_, cue_selection_, renderer_, render_options_, mutation_api_),
+    cleanup_api_(std::move(config.cleanup_api)),
     navigation_api_(resolve_navigation_api(config.navigation_api)),
     controller_(view_service_, mutations_, project_state_, navigation_api_,
                 std::move(config.callbacks.trigger_import), std::move(config.callbacks.trigger_action),
                 render_options_.refresh_overlay, &global_state_, overlay_api_.frame_rate, config.project), frame_rate_(overlay_api_.frame_rate)
 {
-}
-
-bool CueManagerSession::show()
-{
-  return ui::show_cue_manager(controller_);
 }
 
 CueImportPreviewResult CueManagerSession::preview_import_content(
@@ -149,7 +145,7 @@ SessionRefreshApplicationResult CueManagerSession::refresh_session(
   std::function<bool(std::size_t)> confirm)
 {
   SessionRefreshApplicationService service(
-    repository_, renderer_, render_options_, native_utc_timestamp());
+    repository_, renderer_, project_state_, render_options_, native_utc_timestamp());
   auto result = service.refresh(
     [this] { return TrackRegionAdapter(project_, native_track_region_api()).inspect(); },
     std::move(confirm));
@@ -175,28 +171,33 @@ CueCleanupApplicationResult CueManagerSession::clear_characters(
 {
   error.clear();
   if (cleanup_api_.utc_timestamp.empty()) cleanup_api_.utc_timestamp = native_utc_timestamp();
-  CueCleanupApplicationService service(repository_, native_transaction_api(), cleanup_api_);
+  CueCleanupApplicationService service(
+    repository_, project_state_, native_transaction_api(), cleanup_api_, project_);
   const auto result = service.clear_characters(characters);
   if (!result) { error = result.error; return result; }
   if (!controller_.reload()) error = controller_.view().error;
   return result;
 }
 
-bool CueManagerSessionHost::open_or_activate(CueManagerSessionConfig config, std::string& error)
+bool CueManagerSessionHost::open_or_activate(CueManagerSessionConfig config, std::string& error, bool preferences)
 {
   error.clear();
   if (session_ && session_->project() != config.project) {
     if (!shutdown(&error)) return false;
   }
-  if (!session_) session_ = std::make_unique<CueManagerSession>(std::move(config));
+  const bool new_session = !session_;
+  if (new_session) session_ = std::make_unique<CueManagerSession>(std::move(config));
   if (!session_->reload(!ui::cue_manager_lifecycle().is_open())) {
     error = session_->controller().view().error;
-    if (!ui::cue_manager_lifecycle().is_open()) session_.reset();
+    if (new_session) session_.reset();
     return false;
   }
-  if (!session_->show()) {
-    error = "The native Cue Manager window could not be opened.";
-    if (!ui::cue_manager_lifecycle().is_open()) session_.reset();
+  const bool shown = preferences ? ui::show_preferences(session_->controller())
+                                 : ui::show_cue_manager(session_->controller());
+  if (!shown) {
+    error = preferences ? "The native Preferences window could not be opened."
+                        : "The native Cue Manager window could not be opened.";
+    if (new_session) session_.reset();
     return false;
   }
   return true;
@@ -271,6 +272,10 @@ bool CueManagerSessionHost::shutdown(std::string* error)
   }
   if (ui::cue_manager_lifecycle().is_open()) {
     if (error) *error = "The native Cue Manager window is still active.";
+    return false;
+  }
+  if (!ui::request_close_preferences()) {
+    if (error) *error = "The native Preferences window could not be closed safely.";
     return false;
   }
   session_.reset();

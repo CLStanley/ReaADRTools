@@ -52,8 +52,14 @@ core::CharacterFilterCatalogResult load_native_character_filter_catalog(ReaProje
     result.error = loaded_filter.error;
     return result;
   }
+  core::OverlaySettingsRepository overlays(project_state);
+  const auto overlay = overlays.load();
+  if (!overlay) {
+    result.error = overlay.error;
+    return result;
+  }
   return core::build_character_filter_catalog(
-    loaded_session.model, loaded_filter.state);
+    loaded_session.model, loaded_filter.state, overlay.settings.preroll_seconds);
 }
 
 CharacterFilterApplicationResult apply_native_character_filter_tokens(
@@ -63,8 +69,9 @@ CharacterFilterApplicationResult apply_native_character_filter_tokens(
   ProjectStateStore project_state(project, {GetProjExtState, SetProjExtState});
   core::SessionModelRepository sessions(project_state);
   core::CharacterFilterRepository filters(project_state);
+  core::OverlaySettingsRepository overlays(project_state);
   CharacterFilterApplicationService service(
-    sessions, filters, native_transaction_api(), {
+    sessions, filters, overlays, native_transaction_api(), {
       [project](std::string* error) { return inspect_filter(project, error); },
       [project](const core::CharacterFilterPlan& plan, std::string* error) {
         return apply_filter(project, plan, error);

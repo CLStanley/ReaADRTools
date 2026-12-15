@@ -7,6 +7,7 @@
 #include <commctrl.h>
 
 #include "cue_manager_window.hpp"
+#include "popup_position.hpp"
 #include "cue_manager_inline_editor.hpp"
 #include "cue_manager_hover.hpp"
 #include "cue_manager_columns.hpp"
@@ -95,10 +96,16 @@ CueManagerFilterPanel g_filter_panel;
 CueManagerInlineEditor g_inline_editor;
 bool g_inline_error_open = false;
 CueManagerController* g_controller = nullptr;
+HWND g_settings_window = nullptr;
 double g_frame_rate = 24.0;
 bool g_refreshing_rows = false;
 
 CueManagerLifecycle::WindowHandle window_handle(HWND hwnd) { return reinterpret_cast<CueManagerLifecycle::WindowHandle>(hwnd); }
+HWND manager_window()
+{
+  return reinterpret_cast<HWND>(cue_manager_lifecycle().window());
+}
+
 HWND control(HWND hwnd, int id) { return GetDlgItem(hwnd, id); }
 std::string control_text(HWND hwnd, int id) { return win32::get_window_text_utf8(control(hwnd, id)); }
 
@@ -230,7 +237,10 @@ void update_timecode_cells(HWND hwnd)
 
 void refresh_rows(HWND hwnd)
 {
-  if (!g_controller) return; HWND table = control(hwnd, kRows); if (!table) return;
+  if (!g_controller) return;
+  if (HWND manager = manager_window()) hwnd = manager;
+  HWND table = control(hwnd, kRows);
+  if (!table) return;
   const bool editable = g_controller->view().canonical();
   for (const int id : {kNewCue, kAddCue, kRemoveCue, kSync, kRefresh, kRecord, kCueInfo,
                        kCharacterFilter, kClearCharacterCues, kApplyEdit, kEditCueId, kEditCharacter,
@@ -370,7 +380,7 @@ void show_reports_tools(HWND hwnd)
 void clear_character_cues(HWND hwnd)
 {
   if (!g_controller) return;
-  const std::string character = control_text(hwnd, kCharacter);
+  const std::string character = control_text(manager_window(), kCharacter);
   std::string prompt = "Clear generated cues";
   if (!character.empty()) prompt += " for " + character;
   prompt += "?\n\nThis rebuilds the native generated cue artifacts for the selected scope.";
@@ -499,9 +509,10 @@ void edit_overlay_settings(HWND hwnd)
   constexpr int kMetadata = 1, kPreroll = 2, kSave = 3, kCancel = 4;
   HWND dialog = CreateWindowExW(
     WS_EX_DLGMODALFRAME, L"STATIC", L"ReaADR Overlay Settings",
-    WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
+    WS_POPUP | WS_CAPTION | WS_SYSMENU,
     CW_USEDEFAULT, CW_USEDEFAULT, 560, 190, hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
   if (!dialog) return;
+  center_popup(dialog, hwnd);
 
   create_child(dialog, L"STATIC", L"Metadata fields (comma-separated)", SS_LEFT, 16, 18, 250, 20, -1);
   create_child(dialog, L"EDIT", win32::utf8_to_wide(overlay.metadata_fields).c_str(),
@@ -513,6 +524,7 @@ void edit_overlay_settings(HWND hwnd)
   create_child(dialog, L"BUTTON", L"Cancel", BS_PUSHBUTTON | WS_TABSTOP, 446, 116, 80, 28, kCancel);
 
   EnableWindow(hwnd, FALSE);
+  ShowWindow(dialog, SW_SHOW);
   MSG message{};
   bool save = false;
   std::string metadata;
@@ -546,53 +558,6 @@ void edit_overlay_settings(HWND hwnd)
   reload_and_refresh(hwnd);
 }
 
-bool edit_import_scope(HWND hwnd, std::string& mapping, std::string& characters)
-{
-  constexpr int kMapping = 1, kCharacters = 2, kContinue = 3, kCancel = 4;
-  HWND dialog = CreateWindowExW(
-    WS_EX_DLGMODALFRAME, L"STATIC", L"ReaADR Import Options",
-    WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
-    CW_USEDEFAULT, CW_USEDEFAULT, 620, 210, hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
-  if (!dialog) return false;
-
-  create_child(dialog, L"STATIC", L"Column mapping", SS_LEFT, 16, 18, 150, 20, -1);
-  create_child(dialog, L"EDIT", win32::utf8_to_wide(mapping).c_str(),
-               WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL, 16, 42, 570, 24, kMapping);
-  create_child(dialog, L"STATIC", L"Characters (selected mode)", SS_LEFT, 16, 78, 190, 20, -1);
-  create_child(dialog, L"EDIT", win32::utf8_to_wide(characters).c_str(),
-               WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL, 16, 102, 570, 24, kCharacters);
-  create_child(dialog, L"BUTTON", L"Continue", BS_DEFPUSHBUTTON | WS_TABSTOP, 404, 142, 86, 28, kContinue);
-  create_child(dialog, L"BUTTON", L"Cancel", BS_PUSHBUTTON | WS_TABSTOP, 500, 142, 86, 28, kCancel);
-
-  EnableWindow(hwnd, FALSE);
-  MSG message{};
-  bool accepted = false;
-  while (IsWindow(dialog) && GetMessageW(&message, nullptr, 0, 0) > 0) {
-    if (message.hwnd == dialog || IsChild(dialog, message.hwnd)) {
-      if (message.message == WM_COMMAND) {
-        const int id = LOWORD(message.wParam);
-        if (id == kContinue || id == kCancel) {
-          accepted = id == kContinue;
-          if (accepted) {
-            mapping = win32::get_window_text_utf8(GetDlgItem(dialog, kMapping));
-            characters = win32::get_window_text_utf8(GetDlgItem(dialog, kCharacters));
-          }
-          DestroyWindow(dialog);
-          continue;
-        }
-      } else if (message.message == WM_CLOSE) {
-        DestroyWindow(dialog);
-        continue;
-      }
-    }
-    TranslateMessage(&message);
-    DispatchMessageW(&message);
-  }
-  EnableWindow(hwnd, TRUE);
-  SetForegroundWindow(hwnd);
-  return accepted;
-}
-
 void show_import_tools(HWND hwnd)
 {
   if (!g_controller) return;
@@ -612,24 +577,9 @@ void show_import_tools(HWND hwnd)
   DestroyMenu(menu);
   if (!choice) return;
 
-  std::string mapping = g_controller->last_import_mapping();
-  std::string characters = control_text(hwnd, kCharacter);
-  if (!edit_import_scope(hwnd, mapping, characters)) return;
-  if (choice == kImportAll)
-    g_controller->trigger_import(mapping, false, "all", {});
-  else if (choice == kPreview)
-    g_controller->trigger_import(mapping, true, "all", {});
-  else if (choice == kImportUpdate)
-    g_controller->trigger_import(mapping, false, "update", {});
-  else if (choice == kImportSelected) {
-    if (characters.empty()) {
-      MessageBoxW(hwnd,
-        L"Enter or choose a Character filter first. The selected-character import mode uses that value as its import scope.",
-        L"ReaADR Import", MB_OK | MB_ICONINFORMATION);
-      return;
-    }
-    g_controller->trigger_import(mapping, false, "selected", characters);
-  } else return;
+  const char* mode = choice == kImportSelected ? "selected" :
+                     choice == kImportUpdate ? "update" : "all";
+  g_controller->trigger_import({}, choice == kPreview, mode, {});
   reload_and_refresh(hwnd);
 }
 
@@ -730,14 +680,16 @@ void show_help(HWND hwnd)
   if (choice == kSearch) {
     constexpr int kQuery = 1, kRun = 2, kCancel = 3;
     HWND dialog = CreateWindowExW(WS_EX_DLGMODALFRAME, L"STATIC", L"Search ReaADR Manager Help",
-      WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT,
+      WS_POPUP | WS_CAPTION | WS_SYSMENU, CW_USEDEFAULT, CW_USEDEFAULT,
       500, 150, hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
     if (!dialog) return;
+    center_popup(dialog, hwnd);
     create_child(dialog, L"STATIC", L"Search topics", SS_LEFT, 16, 16, 100, 20, -1);
     create_child(dialog, L"EDIT", L"", WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL, 16, 40, 450, 24, kQuery);
     create_child(dialog, L"BUTTON", L"Search", BS_DEFPUSHBUTTON | WS_TABSTOP, 286, 78, 84, 28, kRun);
     create_child(dialog, L"BUTTON", L"Cancel", BS_PUSHBUTTON | WS_TABSTOP, 382, 78, 84, 28, kCancel);
     EnableWindow(hwnd, FALSE);
+    ShowWindow(dialog, SW_SHOW);
     MSG message{}; std::string query; bool run = false;
     while (IsWindow(dialog) && GetMessageW(&message, nullptr, 0, 0) > 0) {
       if (message.hwnd == dialog || IsChild(dialog, message.hwnd)) {
@@ -763,7 +715,7 @@ void show_help(HWND hwnd)
       L"Search topics: import, cues, overlay, reports, quick actions, preferences.";
   }
   if (choice == kCues) body = L"Browse canonical cues in the table, filter by search, character, or status, and click a column header to sort. Use Jump, Previous, and Next to navigate while keeping REAPER and the selected cue synchronized. Record Current Cue and Cue Info open the native recording and detail workflows.";
-  else if (choice == kImport) body = L"Import supports all cues, selected characters, or updating existing cues. The saved mapping is reused by default. Preview Headers lets you inspect a cue sheet before committing changes; selected-character import uses the Character filter as its scope.";
+  else if (choice == kImport) body = L"Import supports all cues, selected characters, or updating existing cues. Choose a cue sheet to review its detected columns and mapping before committing changes. Selected and update modes ask for character names from the sheet.";
   else if (choice == kOverlay) body = L"Overlay controls include actor, engineer, studio, and minimal profiles plus individual display/background toggles, text color, metadata fields, pre-roll seconds, and whether pre-roll repeats on each loop. Refresh Video Overlay rebuilds the current native overlay output.";
   else if (choice == kReports) body = L"Session Summary shows the current canonical cue counts. Export Cue Sheet CSV, Export Timing Report, and Export Session Metadata use the native reporting actions for the current project.";
   else if (choice == kQuickActions) body = L"Preferences control remembered window layout, hover preview, tooltips, navigation wrapping, and Cue Manager auto-docking. Four configurable Quick Actions can be assigned from the native action catalog.";
@@ -771,13 +723,93 @@ void show_help(HWND hwnd)
   MessageBoxW(hwnd, body, title, MB_OK | MB_ICONINFORMATION);
 }
 
+void show_cue_tools(HWND hwnd)
+{
+  constexpr UINT kRefreshCues = 1, kUpdateFromRegions = 2;
+  HMENU menu = CreatePopupMenu();
+  if (!menu) return;
+  AppendMenuW(menu, MF_STRING, kRefreshCues, L"Refresh Session");
+  AppendMenuW(menu, MF_STRING, kUpdateFromRegions, L"Update Cues From Regions");
+  RECT anchor{};
+  GetWindowRect(control(hwnd, kModuleCues), &anchor);
+  const UINT choice = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN,
+                                     anchor.left, anchor.bottom, 0, hwnd, nullptr);
+  DestroyMenu(menu);
+  if (!choice || !g_controller) return;
+  g_controller->trigger_action(choice == kRefreshCues ? "refresh_session" : "sync_regions");
+  reload_and_refresh(hwnd);
+}
+
+constexpr wchar_t kSettingsWindowClass[] = L"ReaADRSettings";
+
+
+struct SettingsSection {
+  int id;
+  const wchar_t* label;
+  void (*show_tools)(HWND);
+};
+
+constexpr SettingsSection kSettingsSections[] = {
+  {kModuleImport, L"Import", show_import_tools},
+  {kModuleCues, L"Cues", show_cue_tools},
+  {kModuleSession, L"Sessions", show_session_tools},
+  {kModuleReports, L"Reports", show_reports_tools},
+  {kModuleOverlay, L"Overlay", show_overlay_tools},
+  {kModulePreferences, L"Preferences", show_preferences_tools},
+  {kModuleHelp, L"Help", show_help},
+};
+
+LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
+{
+  if (message == WM_CREATE) {
+    int x = 16;
+    for (const auto& section : kSettingsSections) {
+      create_child(hwnd, L"BUTTON", section.label, BS_PUSHBUTTON | WS_TABSTOP,
+                   x, 16, 88, 26, section.id);
+      x += 94;
+    }
+    return 0;
+  }
+  if (message == WM_COMMAND && g_controller) {
+    for (const auto& section : kSettingsSections) {
+      if (LOWORD(wparam) == section.id) {
+        section.show_tools(hwnd);
+        return 0;
+      }
+    }
+  }
+  if (message == WM_NCDESTROY) g_settings_window = nullptr;
+  return DefWindowProcW(hwnd, message, wparam, lparam);
+}
+
+void show_settings(HWND owner)
+{
+  if (!g_settings_window) {
+    HINSTANCE instance = GetModuleHandleW(nullptr);
+    WNDCLASSW window_class{};
+    window_class.lpfnWndProc = settings_wnd_proc;
+    window_class.hInstance = instance;
+    window_class.hCursor = LoadCursor(nullptr, IDC_ARROW);
+    window_class.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1);
+    window_class.lpszClassName = kSettingsWindowClass;
+    if (!RegisterClassW(&window_class) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return;
+
+    g_settings_window = CreateWindowExW(
+      WS_EX_TOOLWINDOW, kSettingsWindowClass, L"ReaADR Settings",
+      WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, CW_USEDEFAULT, CW_USEDEFAULT,
+      700, 100, owner, nullptr, instance, nullptr);
+    if (g_settings_window) center_popup(g_settings_window, owner, WindowCenter::Monitor);
+  }
+  if (g_settings_window) {
+    ShowWindow(g_settings_window, SW_SHOW);
+    SetForegroundWindow(g_settings_window);
+  }
+}
+
 void create_window_controls(HWND hwnd)
 {
   create_child(hwnd, L"STATIC", L"ReaADR Cue Manager", 0, 16, 12, 210, 20, -1);
   create_child(hwnd, L"BUTTON", L"Dock", BS_PUSHBUTTON | WS_TABSTOP, 0, 0, 84, 26, kDockButton);
-  create_child(hwnd, L"BUTTON", L"Cues", BS_PUSHBUTTON | WS_TABSTOP, 240, 8, 72, 26, kModuleCues); create_child(hwnd, L"BUTTON", L"Import", BS_PUSHBUTTON | WS_TABSTOP, 318, 8, 72, 26, kModuleImport);
-  create_child(hwnd, L"BUTTON", L"Session", BS_PUSHBUTTON | WS_TABSTOP, 396, 8, 76, 26, kModuleSession); create_child(hwnd, L"BUTTON", L"Reports", BS_PUSHBUTTON | WS_TABSTOP, 478, 8, 76, 26, kModuleReports);
-  create_child(hwnd, L"BUTTON", L"Overlay", BS_PUSHBUTTON | WS_TABSTOP, 560, 8, 76, 26, kModuleOverlay); create_child(hwnd, L"BUTTON", L"Preferences", BS_PUSHBUTTON | WS_TABSTOP, 642, 8, 96, 26, kModulePreferences); create_child(hwnd, L"BUTTON", L"Help", BS_PUSHBUTTON | WS_TABSTOP, 744, 8, 68, 26, kModuleHelp);
   create_child(hwnd, L"STATIC", L"Search", 0, 16, 50, 48, 18, -1); create_child(hwnd, L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, 66, 46, 210, 24, kSearch);
   create_child(hwnd, L"STATIC", L"Character", 0, 288, 50, 66, 18, -1); create_child(hwnd, L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, 356, 46, 160, 24, kCharacter);
   create_child(hwnd, L"STATIC", L"Status", 0, 528, 50, 48, 18, -1); create_child(hwnd, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 578, 46, 150, 180, kStatus);
@@ -938,11 +970,7 @@ LRESULT CALLBACK cue_manager_wnd_proc(HWND hwnd, UINT message, WPARAM wparam, LP
         return 0;
       }
       if (g_columns.command(hwnd, control(hwnd, kRows), command)) return 0;
-      if (command == kModuleCues) { reload_and_refresh(hwnd); return 0; }
-      if (command == kModuleImport) { show_import_tools(hwnd); return 0; }
-      if (command == kModuleSession) { show_session_tools(hwnd); return 0; } if (command == kModuleReports) { show_reports_tools(hwnd); return 0; } if (command == kModuleOverlay) { show_overlay_tools(hwnd); return 0; }
-      if (command == kModulePreferences) { show_preferences_tools(hwnd); return 0; }
-      if (command == kModuleHelp) { show_help(hwnd); return 0; } if (command == kColumns) { g_columns.toggle(); layout_window_controls(hwnd); g_columns.update_width(hwnd, control(hwnd, kRows)); return 0; } if (command == kJump) { jump_to_cue(hwnd); return 0; } if (command == kApplyFilter) { apply_table_filters(hwnd); return 0; }
+      if (command == kColumns) { g_columns.toggle(); layout_window_controls(hwnd); g_columns.update_width(hwnd, control(hwnd, kRows)); return 0; } if (command == kJump) { jump_to_cue(hwnd); return 0; } if (command == kApplyFilter) { apply_table_filters(hwnd); return 0; }
       if (command == kResetFilter) { SetDlgItemTextW(hwnd, kSearch, L""); SetDlgItemTextW(hwnd, kCharacter, L""); SetDlgItemTextW(hwnd, kStatus, L"Any"); if (g_controller && g_controller->set_filters({}, {}, {})) refresh_rows(hwnd); return 0; }
       if (command == kCharacterFilter && g_controller) {
         RECT rect{};
@@ -977,7 +1005,12 @@ LRESULT CALLBACK cue_manager_wnd_proc(HWND hwnd, UINT message, WPARAM wparam, LP
       break;
     }
     case WM_CLOSE: close_manager_window(hwnd); return 0;
-    case WM_NCDESTROY: KillTimer(hwnd, kRevisionTimer); cue_manager_lifecycle().closed(window_handle(hwnd)); g_controller = nullptr; break;
+    case WM_NCDESTROY:
+      if (g_settings_window) DestroyWindow(g_settings_window);
+      KillTimer(hwnd, kRevisionTimer);
+      cue_manager_lifecycle().closed(window_handle(hwnd));
+      g_controller = nullptr;
+      break;
   }
   return DefWindowProcW(hwnd, message, wparam, lparam);
 }
@@ -991,6 +1024,24 @@ bool handle_cue_manager_key(const MSG& message)
     g_inline_editor.handle_key(window, control(window, kRows), message, *g_controller);
 }
 
+bool show_preferences(CueManagerController& controller)
+{
+  const auto manager = reinterpret_cast<HWND>(cue_manager_lifecycle().window());
+  if (manager) finish_inline_edit(manager);
+  if (g_inline_editor.active()) return false;
+  g_controller = &controller;
+  show_settings(GetForegroundWindow());
+  if (!g_settings_window && !manager) g_controller = nullptr;
+  return g_settings_window != nullptr;
+}
+
+bool request_close_preferences()
+{
+  if (g_settings_window) DestroyWindow(g_settings_window);
+  if (!cue_manager_lifecycle().is_open()) g_controller = nullptr;
+  return !g_settings_window;
+}
+
 bool show_cue_manager(CueManagerController& controller)
 {
   auto& lifecycle = cue_manager_lifecycle();
@@ -1000,9 +1051,9 @@ bool show_cue_manager(CueManagerController& controller)
   if (!RegisterClassW(&window_class) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return false;
   g_controller = &controller; g_frame_rate = controller.display_frame_rate(); HWND owner = GetForegroundWindow();
   HWND window = CreateWindowExW(0, kWindowClass, kWindowTitleW, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_THICKFRAME, CW_USEDEFAULT, CW_USEDEFAULT, kMinWindowWidth, kMinWindowHeight, owner, nullptr, instance, nullptr);
-  if (!window) { g_controller = nullptr; return false; }
+  if (!window) { if (!g_settings_window) g_controller = nullptr; return false; }
   if (!lifecycle.begin_open(window_handle(window))) { DestroyWindow(window); g_controller = nullptr; return false; }
-  g_layout.open(window, controller);
+  g_layout.open(window, controller, owner);
   ShowWindow(window, SW_SHOW);
   if (controller.view().preferences.cue_manager_auto_dock) g_layout.dock(window);
   update_dock_button(window);

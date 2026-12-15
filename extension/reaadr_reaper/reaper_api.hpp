@@ -40,6 +40,7 @@
 #define REAPERAPI_WANT_GetSelectedMediaItem
 #define REAPERAPI_WANT_GetTrack
 #define REAPERAPI_WANT_GetUserInputs
+#define REAPERAPI_WANT_GetUserFileName
 #define REAPERAPI_WANT_GetUserFileNameForRead
 #define REAPERAPI_WANT_Main_OnCommand
 #define REAPERAPI_WANT_GetSetMediaItemInfo_String

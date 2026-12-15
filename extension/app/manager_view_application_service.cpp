@@ -66,7 +66,8 @@ ManagerViewLoadResult ManagerViewApplicationService::load(
   result.view.hide_inactive_regions = filter.state.hide_inactive_regions;
   result.view.persisted_selection = selection.state.manager_selected_cue_key;
   if (filter.state.enabled()) {
-    const auto lanes = core::assign_character_lanes(session.model.cues);
+    const auto lanes = core::assign_character_lanes(
+      session.model.cues, loaded_preferences.preferences.overlay.preroll_seconds);
     if (!lanes) { result.error = lanes.error; return result; }
     auto& rows = result.view.cues.rows;
     rows.erase(std::remove_if(rows.begin(), rows.end(), [&](const auto& row) {

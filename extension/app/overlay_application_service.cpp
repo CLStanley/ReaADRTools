@@ -37,7 +37,13 @@ OverlayApplicationResult OverlayApplicationService::refresh()
 
   result.refresh.enabled = settings.settings.enabled;
   if (settings.settings.enabled) {
+    const auto completed = completion_.load(session.model.cues);
+    if (!completed) {
+      result.error = completed.error;
+      return result;
+    }
     core::OverlayEelOptions options;
+    options.completed_character_tokens = completed.tokens;
     options.settings = settings.settings;
     options.active_overlay_cue_key = selection.state.active_overlay_cue_key;
     if (api_.selection) {

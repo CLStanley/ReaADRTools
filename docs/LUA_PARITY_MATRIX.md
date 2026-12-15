@@ -79,6 +79,16 @@ Until all seven gates pass, substantive Lua implementations remain the specifica
 
 ### Native Import extraction
 
+The Action List command and Manager Import surface use the same native file
+picker. The review shows detected headers, mapping, and cue count before
+committing. Cancel leaves the project untouched. If automatic mapping fails,
+the workflow keeps the selected file open while the mapping is corrected.
+Selected and update imports ask for characters from that sheet. A selected
+import can create the first session, and update requires existing script cues.
+The render transaction creates the owned ADR Source Video track when needed
+before configuring its overlay. It preserves existing tracks and does not
+adopt unrelated tracks by name.
+
 The persistent native Manager no longer depends on the legacy host implementation for XLSX ingestion. `reaadr_reaper/xlsx_import.*` owns first-worksheet workbook extraction and conversion to TSV, after which the same `cue_import` parser/application service used by CSV/TSV handles mapping, validation, merge/update semantics, canonical model commit, and render synchronization. The historical `ReaADR_ReadXlsxAsTsv` extension API remains registered only as a compatibility wrapper around this native adapter.
 
 Focused application tests cover import preview/repository guards, and the complete fake-REAPER integration harness covers successful Full, Add Selected Characters, distinct-script merge, and Update Existing Import while proving unrelated cues are preserved.
@@ -97,11 +107,16 @@ or renumbered cue. Row activation navigates after paired selection and overlay
 refresh. Jump and Previous/Next operate on the displayed rows.
 
 The Manager view applies the persisted recording-pass character and lane filter
-alongside its local search filters. The modeless window polls the filter and
-Manager selection keys independently of session revisions. The project Character
-Filter is reachable from the Cues surface on both Win32 and SWELL. Verify click,
-keyboard, focus-loss commit, choice-menu dismissal, and external filter changes
-inside REAPER on each supported platform.
+alongside its local search filters. The table, lane picker, region visibility
+plan, and session renderer use the project's overlay preroll to assign overlap
+lanes. The modeless window detects a preroll change during an active filter
+without requiring a session revision. Refresh Session rebuilds existing
+generated tracks and regions using the current preroll. The project Character
+Filter is reachable from the Cues surface on both Win32 and SWELL. The native
+tests cover custom-preroll table and region filtering. An isolated Linux REAPER
+smoke test verified that changing preroll from 3 to 0.5 seconds and back
+updates the open lane-filtered table without changing the model or revision.
+Windows and macOS runtime verification remains open.
 
 The cue table also uses independent project preferences for hover previews and
 tooltips. Clipped dialogue and notes open a wrapped, read-only preview with
@@ -206,14 +221,10 @@ translation unit; a green compile is not proof of in-REAPER menu parity.
 
 ## Ordered native menu construction
 
-The `hookcustommenu` callback now builds the existing Manager, four Quick
-Actions, and workflow commands from one ordered sequence. It updates existing
-positions when supported by the platform and appends only at the current end,
-rather than computing independent offsets for each action. This retains
-historical menu order and avoids insertion gaps in partially populated menus.
-The callback still lives in the compatibility host pending its dedicated
-native adapter extraction. An installed REAPER smoke test remains necessary,
-especially for customized menus and Quick Action label refresh.
+The ReaADR Tools menu defaults to Cue Manager, four configurable Quick
+Actions, and Preferences. The Preferences command opens the graphical
+settings window directly. When the menu is shown, the compatibility host
+updates labels by command ID so REAPER can preserve user-customized order.
 
 ## Native menu planning extraction
 
@@ -224,6 +235,22 @@ labels, and the host-specific `MENUITEMINFO` operations. Dedicated
 `native_menu_plan_tests` cover fresh, partial, missing-command,
 no-update, and invalid-count cases and run through the extension test target.
 This is a staged extraction, not full retirement of the menu callback.
+
+## Completed-character protection
+
+Native Clear Character Cues persists the same `character_completed.*` project
+flags as Lua. The cleanup transaction updates the canonical model and removes
+the selected generated artifacts while preserving dialogue tracks and takes.
+Refresh Session skips completed characters during generation and overlay
+refresh, including projects that already contain legacy completion flags.
+Completion flags alone leave existing timeline artifacts in place. The timing
+drift review excludes those protected regions. The project Undo snapshot
+includes the canonical cue model and completion flags so timeline changes and
+project extstate are restored together. Native tests cover completion flag
+rollback, timeline generation, and overlay exclusion. An isolated Linux REAPER
+smoke test verified legacy flag handling, preservation of an existing
+completed-character region and a dialogue take, and cleanup Undo and Redo.
+Windows and macOS remain unverified.
 
 ## Remaining compatibility-host ownership
 

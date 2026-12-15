@@ -1594,6 +1594,19 @@ void test_render_planner()
           planned.plan.track_mutations[0].project_index == 1,
         "legacy exact-name track adoption is an explicit metadata update");
 
+  reaadr::core::RenderPlanOptions video_options;
+  video_options.create_source_video_track = true;
+  project.tracks.push_back({2, "", "", "ADR Source Video", {}});
+  const auto with_video = reaadr::core::build_render_plan(current, &previous, project, video_options);
+  check(with_video && with_video.plan.track_mutations.size() == 4 &&
+        with_video.plan.track_mutations.front().kind == reaadr::core::RenderMutationKind::create &&
+        with_video.plan.track_mutations.front().desired.role == "source_video",
+        "overlay render creates an owned source-video track without adopting the user's namesake");
+  project.tracks.push_back({3, "source_video", "source_video", "Custom name", {}});
+  const auto existing_video = reaadr::core::build_render_plan(current, &previous, project, video_options);
+  check(existing_video && existing_video.plan.track_mutations.size() == 3,
+        "overlay render keeps the existing owned source-video track and its properties");
+
   int updated_regions = 0;
   int removed_regions = 0;
   bool removed_user_region = false;
@@ -3009,6 +3022,26 @@ void test_manager_view_model()
           controller.view().revision == "42" && controller.view().cues.rows.size() == 1 &&
           controller.selected_row()->cue_key == "C",
         "external character/lane filtering updates displayed cues without a session revision");
+  // This cue overlaps the default preroll window only, so it changes lanes.
+  auto& second_actor_cue = model.cues.back();
+  second_actor_cue["start_time"] = "3";
+  second_actor_cue["end_time"] = "4";
+  const auto model_blob = reaadr::core::serialize_session_model(model);
+  store.values["ReaADRTools:adr_session_model_v1"] = model_blob;
+  check(controller.reload() && controller.view().cues.rows.size() == 1,
+        "default preroll puts the nearby cue in lane 2");
+  reaadr::core::OverlaySettingsRepository overlays(store);
+  reaadr::core::OverlaySettings overlay;
+  overlay.preroll_seconds = 0.5;
+  check(overlays.save(overlay) && controller.reload_if_project_changed(changed) && changed &&
+          controller.view().cues.rows.empty() && controller.view().revision == "42" &&
+          store.values["ReaADRTools:adr_session_model_v1"] == model_blob,
+        "changing preroll moves the nearby cue to lane 1 without rewriting the session");
+  overlay.preroll_seconds = 3.0;
+  check(overlays.save(overlay) && controller.reload_if_project_changed(changed) && changed &&
+          controller.view().cues.rows.size() == 1 && controller.selected_row()->cue_key == "C" &&
+          controller.reload_if_project_changed(changed) && !changed,
+        "restoring preroll returns the cue to lane 2 and stops polling redraws");
   check(filters.save({}) && controller.reload_if_project_changed(changed) && changed &&
           controller.view().cues.rows.size() == 3,
         "clearing an external character filter restores all displayed rows");
@@ -3214,7 +3247,7 @@ void test_overlay_application_service()
     fake_overlay_frame_rate, fake_overlay_selection, fake_apply_overlay_refresh,
   };
   reaadr::reaper::OverlayApplicationService service(
-    sessions, settings, selections, filters, api);
+    sessions, settings, selections, filters, store, api);
   auto applied = service.refresh();
   check(applied && applied.displayed_cue_count == 2 &&
           applied.refresh.enabled &&
@@ -3223,6 +3256,13 @@ void test_overlay_application_service()
           applied.refresh.video_code.find("Cue #C") < applied.refresh.video_code.find("Cue #B") &&
           overlay_application_probe.refresh.video_code == applied.refresh.video_code,
         "native overlay application service composes model, settings, selection, frame rate, and FX refresh");
+
+  store.values["ReaADRTools:character_completed.beta"] = "1";
+  applied = service.refresh();
+  check(applied && applied.displayed_cue_count == 1 &&
+          applied.refresh.video_code.find("Cue #B") == std::string::npos &&
+          sessions.load().model.cues.size() == 2,
+        "overlay refresh skips completed characters while retaining their canonical cues");
 
   reaadr::core::OverlaySettings disabled;
   disabled.enabled = false;
@@ -3275,6 +3315,25 @@ void test_cue_cleanup_plan()
         "cue cleanup plans only exact selected-character regions, cue audio, and cue tracks");
   check(!reaadr::core::build_cue_cleanup_plan(model, existing, {}).error.empty(),
         "cue cleanup rejects an empty destructive selection");
+  reaadr::core::RenderPlanOptions render_options;
+  render_options.cue_audio_path = "cue.wav";
+  render_options.cue_audio_duration = 1.0;
+  render_options.completed_character_tokens.insert("actor");
+  const auto refresh = reaadr::core::build_render_plan(model, &model, {}, render_options);
+  check(refresh && refresh.plan.region_mutations.size() == 1 &&
+          refresh.plan.region_mutations.front().desired.name == reaadr::core::render_region_name(model.cues[1]) &&
+          refresh.plan.cue_audio_mutations.size() == 1 &&
+          refresh.plan.cue_audio_mutations.front().desired.cue_key == "B1" &&
+          refresh.plan.track_mutations.size() == 2,
+        "refresh generates tracks, regions and cue audio only for active characters");
+  const auto with_existing = reaadr::core::build_render_plan(model, &model, existing, render_options);
+  check(with_existing &&
+          std::none_of(with_existing.plan.region_mutations.begin(), with_existing.plan.region_mutations.end(),
+            [](const auto& mutation) { return mutation.existing_id == 10; }) &&
+          std::none_of(with_existing.plan.cue_audio_mutations.begin(), with_existing.plan.cue_audio_mutations.end(),
+            [](const auto& mutation) { return mutation.desired.cue_key == "A1"; }),
+        "completion alone leaves existing protected artifacts outside refresh mutations");
+
   auto duplicate_regions = existing;
   duplicate_regions.regions.push_back(existing.regions[0]);
   check(!reaadr::core::build_cue_cleanup_plan(model, duplicate_regions, {"Actor"}),
@@ -3516,14 +3575,14 @@ reaadr::core::ProjectRenderState cleanup_application_state;
 reaadr::core::CueCleanupPlan cleanup_application_plan;
 bool cleanup_application_apply_ok = true;
 
-reaadr::core::ProjectRenderState fake_cleanup_application_inspect(std::string* error)
+reaadr::core::ProjectRenderState fake_cleanup_application_inspect(ReaProject*, std::string* error)
 {
   if (error) error->clear();
   return cleanup_application_state;
 }
 
 reaadr::reaper::CueCleanupApplyResult fake_cleanup_application_apply(
-  const reaadr::core::CueCleanupPlan& plan, std::string* error)
+  ReaProject*, const reaadr::core::CueCleanupPlan& plan, std::string* error)
 {
   if (error) error->clear();
   cleanup_application_plan = plan;
@@ -3558,7 +3617,7 @@ void test_cue_cleanup_application_service()
   cleanup_application_plan = {};
   cleanup_application_apply_ok = true;
   reaadr::reaper::CueCleanupApplicationService service(
-    sessions, fake_transaction_api(), {fake_cleanup_application_inspect,
+    sessions, store, fake_transaction_api(), {fake_cleanup_application_inspect,
       fake_cleanup_application_apply, "2026-09-01T00:00:00Z"});
   const auto result = service.clear_characters({"Actor"});
   const auto loaded = sessions.load();
@@ -3566,6 +3625,25 @@ void test_cue_cleanup_application_service()
           loaded.model.cues[0].at("id") == "B1" && cleanup_application_plan.cue_keys ==
           std::vector<std::string>{"A1"},
         "cleanup application service persists remaining canonical cues after project cleanup");
+  check(store.values["ReaADRTools:character_completed.actor"] == "1" &&
+          store.values.count("ReaADRTools:character_completed.beta") == 0 &&
+          sessions.revision().revision == 1,
+        "cleanup marks only cleared characters complete and bumps the session revision");
+
+  cleanup_application_state = {};
+  check(sessions.save(model), "restore cues for completion rollback test");
+  store.values.erase("ReaADRTools:character_completed.actor");
+  store.failed_write_key = "ReaADRTools:character_completed.beta";
+  store.failed_writes_remaining = 1;
+  const auto failed = service.clear_characters({"Actor", "Beta"});
+  check(!failed && sessions.load().model.cues.size() == 2 &&
+          store.values.count("ReaADRTools:character_completed.actor") == 0 &&
+          store.values.count("ReaADRTools:character_completed.beta") == 0,
+        "a failed completion flag write restores the cleared cues and earlier flags");
+  check(service.clear_characters({"Beta"}).cues_removed == 1 &&
+          store.values["ReaADRTools:character_completed.beta"] == "1" &&
+          sessions.load().model.cues.size() == 1,
+        "cleanup completes a character even when its generated artifacts are already missing");
 }
 
 reaadr::core::CharacterFilterProjectState filter_application_state;
@@ -3597,8 +3675,9 @@ void test_character_filter_application_service()
   filter_application_state.tracks.push_back({0, "character", "actor.lane1", true});
   filter_application_state.regions.push_back({10, reaadr::core::render_region_name(model.cues[0]), true});
   const auto before = filters.load();
+  reaadr::core::OverlaySettingsRepository overlays(store);
   reaadr::reaper::CharacterFilterApplicationService service(
-    sessions, filters, fake_transaction_api(),
+    sessions, filters, overlays, fake_transaction_api(),
     {fake_filter_application_inspect, fake_filter_application_apply});
   const auto result = service.apply({"Actor"}, true);
   const auto after = filters.load();
@@ -3606,6 +3685,18 @@ void test_character_filter_application_service()
           after && after.state.encoded_selection == "actor" && after.state.hide_inactive_regions &&
           filter_application_plan.track_mutations.size() == 1 && before,
         "character-filter application service persists state after transactional native updates");
+
+  model.cues.push_back({{"id", "A2"}, {"character", "Actor"}, {"start_time", "3"}, {"end_time", "4"}});
+  check(sessions.save(model), "save two cues that share a lane with shorter preroll");
+  filter_application_state.regions = {
+    {10, reaadr::core::render_region_name(model.cues[0]), false},
+    {11, reaadr::core::render_region_name(model.cues[1]), false},
+  };
+  reaadr::core::OverlaySettings overlay;
+  overlay.preroll_seconds = 0.5;
+  check(overlays.save(overlay) && service.apply_tokens({"actor.lane2"}, true) &&
+          filter_application_plan.region_mutations.size() == 2,
+        "applying a lane filter uses project preroll when deciding which regions to hide");
 }
 
 void test_track_region_adapter()
@@ -3851,6 +3942,7 @@ void test_session_render_service()
   reaadr::core::SessionModelRepository repository(store);
   reaadr::core::EventLogRepository events(store);
   reaadr::core::CharacterFilterRepository character_filter(store);
+  reaadr::core::OverlaySettingsRepository render_overlays(store);
   check(character_filter.save(reaadr::core::parse_character_filter_state("__none__", true)),
         "session render fixture saves an active native character filter");
   render_adapter_probe = {};
@@ -3859,13 +3951,14 @@ void test_session_render_service()
   reaadr::reaper::SessionRenderOptions options;
   options.commit.replacement.build.session_id = "native-render-session";
   options.commit.replacement.build.frame_rate = "30";
-  options.commit.replacement.build.preroll_seconds = 2.5;
+  reaadr::core::OverlaySettings overlay;
+  overlay.preroll_seconds = 2.5;
+  check(static_cast<bool>(render_overlays.save(overlay)), "save custom project render preroll");
   options.commit.replacement.last_operation = "native_commit_and_render";
   options.commit.snapshot_label = "Native session render test";
   options.commit.utc_timestamp = "2026-08-30T14:00:00Z";
   options.render.create_dialogue_tracks = false;
-  // This intentionally differs from the commit setting. The service must use
-  // the canonical build preroll for both lane assignment and visible render.
+  // Rendering and canonical lane assignment both use persisted project preroll.
   options.render.preroll_seconds = 99.0;
   options.cue_audio_path = cue_path;
 
@@ -3875,7 +3968,7 @@ void test_session_render_service()
   }};
   transaction_probe = {};
   reaadr::reaper::SessionRenderService service(
-    repository, events, character_filter, nullptr, fake_render_api(), fake_ruler_lane_api(),
+    repository, events, character_filter, render_overlays, store, nullptr, fake_render_api(), fake_ruler_lane_api(),
     fake_cue_audio_api(),
     fake_transaction_api());
   const auto rendered = service.commit_and_render(cues, options);
@@ -3941,6 +4034,7 @@ void test_session_render_service()
   reaadr::core::SessionModelRepository new_repository(new_store);
   reaadr::core::EventLogRepository new_events(new_store);
   reaadr::core::CharacterFilterRepository new_character_filter(new_store);
+  reaadr::core::OverlaySettingsRepository new_overlays(new_store);
   render_adapter_probe = {};
   render_adapter_probe.source_lengths[cue_path] = 3.0;
   transaction_probe = {};
@@ -3948,7 +4042,7 @@ void test_session_render_service()
   options.render.timing_epsilon = std::nan("");
   options.commit.replacement.build.frame_rate = "30";
   reaadr::reaper::SessionRenderService new_service(
-    new_repository, new_events, new_character_filter, nullptr, fake_render_api(),
+    new_repository, new_events, new_character_filter, new_overlays, new_store, nullptr, fake_render_api(),
     fake_ruler_lane_api(), fake_cue_audio_api(),
     fake_transaction_api());
   const auto first_render_failed = new_service.commit_and_render(cues, options);
@@ -4005,6 +4099,7 @@ void test_cue_import_application_success_paths()
   reaadr::core::SessionModelRepository repository(store);
   reaadr::core::EventLogRepository events(store);
   reaadr::core::CharacterFilterRepository character_filter(store);
+  reaadr::core::OverlaySettingsRepository render_overlays(store);
   render_adapter_probe = {};
   render_adapter_probe.source_lengths[cue_path] = 3.0;
   transaction_probe = {};
@@ -4020,7 +4115,7 @@ void test_cue_import_application_success_paths()
   options.publish_events = false;
 
   reaadr::reaper::SessionRenderService renderer(
-    repository, events, character_filter, nullptr, fake_render_api(), fake_ruler_lane_api(),
+    repository, events, character_filter, render_overlays, store, nullptr, fake_render_api(), fake_ruler_lane_api(),
     fake_cue_audio_api(), fake_transaction_api());
   reaadr::reaper::CueImportApplicationService importer(renderer, 24.0, &repository);
 
@@ -4048,7 +4143,7 @@ void test_cue_import_application_success_paths()
       if (cue.at("id") == "B1" && cue.at("character") == "Beta") beta_added = true;
     }
   }
-  check(selected && loaded && loaded.model.cues.size() == 2 && actor_preserved && beta_added,
+  check(selected && selected.affected_cues == 1 && loaded && loaded.model.cues.size() == 2 && actor_preserved && beta_added,
         "selected native import adds only the requested character and preserves existing script cues");
 
   const std::string unrelated =
@@ -4100,14 +4195,13 @@ void test_cue_manager_application_service()
   reaadr::core::SessionModelRepository repository(store);
   reaadr::core::EventLogRepository events(store);
   reaadr::core::CharacterFilterRepository character_filter(store);
-  reaadr::core::OverlaySettingsRepository overlay_settings(store);
+  reaadr::core::OverlaySettingsRepository render_overlays(store);
   reaadr::core::CueSelectionRepository cue_selection(store);
   render_adapter_probe = {};
   render_adapter_probe.source_lengths[cue_path] = 3.0;
 
   reaadr::reaper::SessionRenderOptions render_options;
   render_options.commit.replacement.build.session_id = "cue-manager-application";
-  render_options.commit.replacement.build.preroll_seconds = 3.0;
   render_options.commit.utc_timestamp = "2026-09-03T12:00:00Z";
   render_options.event.utc_timestamp = render_options.commit.utc_timestamp;
   render_options.render.create_dialogue_tracks = false;
@@ -4120,7 +4214,7 @@ void test_cue_manager_application_service()
     return overlay_succeeds;
   };
   reaadr::reaper::SessionRenderService renderer(
-    repository, events, character_filter, nullptr, fake_render_api(), fake_ruler_lane_api(),
+    repository, events, character_filter, render_overlays, store, nullptr, fake_render_api(), fake_ruler_lane_api(),
     fake_cue_audio_api(), fake_transaction_api());
   const std::vector<reaadr::core::Fields> cues = {{
     {"id", "A1"}, {"character", "Actor"}, {"start_time", "10"}, {"end_time", "12"},
@@ -4134,7 +4228,7 @@ void test_cue_manager_application_service()
   static double manager_test_frame_rate = 30.0;
   manager_test_frame_rate = 30.0;
   reaadr::reaper::CueManagerApplicationService service(
-    repository, overlay_settings, cue_selection, renderer, render_options,
+    repository, cue_selection, renderer, render_options,
     {[]() { return std::string("2026-09-03T12:01:00Z"); },
      []() { return manager_test_frame_rate; }});
   reaadr::core::CueManagerEditOptions edit;
@@ -4241,7 +4335,7 @@ void test_cue_manager_application_service()
         "Cue Manager application removes and renumbers cues while rebuilding derived artifacts");
 
   reaadr::reaper::SessionRefreshApplicationService reviewed_refresh(
-    repository, renderer, render_options, "2026-09-03T12:01:30Z");
+    repository, renderer, store, render_options, "2026-09-03T12:01:30Z");
   const auto inspect_refresh = [] {
     return reaadr::reaper::TrackRegionAdapter(nullptr, fake_render_api()).inspect();
   };
@@ -4286,7 +4380,7 @@ void test_cue_manager_application_service()
         "Cue Manager application can remove the final cue and clear derived selection/artifacts");
 
   reaadr::reaper::SessionRefreshApplicationService refresh_service(
-    repository, renderer, render_options, "2026-09-03T12:02:00Z");
+    repository, renderer, store, render_options, "2026-09-03T12:02:00Z");
   const auto refreshed = refresh_service.refresh(inspect_refresh, [](std::size_t) {
     check(false, "unchanged refresh must not prompt");
     return false;
@@ -4312,12 +4406,12 @@ void test_region_timing_render_service()
   reaadr::core::SessionModelRepository repository(store);
   reaadr::core::EventLogRepository events(store);
   reaadr::core::CharacterFilterRepository character_filter(store);
+  reaadr::core::OverlaySettingsRepository render_overlays(store);
   render_adapter_probe = {};
   render_adapter_probe.source_lengths[cue_path] = 3.0;
 
   reaadr::reaper::SessionRenderOptions render_options;
   render_options.commit.replacement.build.session_id = "region-render-session";
-  render_options.commit.replacement.build.preroll_seconds = 3.0;
   render_options.commit.replacement.last_operation = "initial_render";
   render_options.commit.utc_timestamp = "2026-08-30T15:00:00Z";
   render_options.event.utc_timestamp = render_options.commit.utc_timestamp;
@@ -4326,7 +4420,7 @@ void test_region_timing_render_service()
   render_options.cue_audio_path = cue_path;
 
   reaadr::reaper::SessionRenderService service(
-    repository, events, character_filter, nullptr, fake_render_api(), fake_ruler_lane_api(),
+    repository, events, character_filter, render_overlays, store, nullptr, fake_render_api(), fake_ruler_lane_api(),
     fake_cue_audio_api(), fake_transaction_api());
   const std::vector<reaadr::core::Fields> cues = {{
     {"id", "A1"}, {"character", "Actor"}, {"start_time", "10"}, {"end_time", "12"},

@@ -411,7 +411,7 @@ function App.configure_quick_actions()
     reaper.defer(frame)
   end
 
-  gfx.init("Configure ReaADR Quick Actions", state.width, state.height)
+  App.ReaADR.init_centered_gfx_window("Configure ReaADR Quick Actions", state.width, state.height)
   frame()
   return true
 end
@@ -1469,15 +1469,7 @@ function App.open_manager(initial_tab, instance_slot)
     reaper.defer(frame)
   end
 
-  local mouse_x, mouse_y = 0, 0
-  if reaper.GetMousePosition then
-    mouse_x, mouse_y = reaper.GetMousePosition()
-  end
-  if mouse_x and mouse_y and (mouse_x ~= 0 or mouse_y ~= 0) then
-    gfx.init("ReaADR Tools Manager", state.width, state.height, 0, math.max(0, mouse_x - math.floor(state.width / 2)), math.max(0, mouse_y - 80))
-  else
-    gfx.init("ReaADR Tools Manager", state.width, state.height, 0)
-  end
+  ReaADR.init_centered_gfx_window("ReaADR Tools Manager", state.width, state.height)
   frame()
 end
 

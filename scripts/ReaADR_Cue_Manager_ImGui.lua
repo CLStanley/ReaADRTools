@@ -37,6 +37,7 @@ end
 
 local ctx = reaper.ImGui_CreateContext("ReaADR Cue Manager")
 local cond_first_use = imgui_const("Cond_FirstUseEver", 4)
+local cond_appearing = imgui_const("Cond_Appearing", 8)
 local table_flags =
   imgui_const("TableFlags_Borders", 0) +
   imgui_const("TableFlags_RowBg", 0) +
@@ -1074,8 +1075,9 @@ local function loop()
   if type(reaper.ImGui_SetNextWindowSizeConstraints) == "function" then
     reaper.ImGui_SetNextWindowSizeConstraints(ctx, 900, 520, 8192, 8192)
   end
-  if state.restored.x and state.restored.y then
-    reaper.ImGui_SetNextWindowPos(ctx, state.restored.x, state.restored.y, cond_first_use)
+  if reaper.ImGui_GetMainViewport and reaper.ImGui_Viewport_GetCenter then
+    local x, y = reaper.ImGui_Viewport_GetCenter(reaper.ImGui_GetMainViewport(ctx))
+    reaper.ImGui_SetNextWindowPos(ctx, x, y, cond_appearing, 0.5, 0.5)
   end
 
   local visible, open = reaper.ImGui_Begin(ctx, "ReaADR Cue Manager", true)

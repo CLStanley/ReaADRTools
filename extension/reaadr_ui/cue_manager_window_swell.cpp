@@ -1,13 +1,9 @@
 #ifndef _WIN32
 
-// Reuse the mature SWELL presentation while replacing its modal action-stack
-// lifetime with the persistent CueManagerSessionHost lifetime. The included
-// implementation remains the parity source for controls and behavior; this
-// shell owns the host-loop modeless window lifecycle.
-#define show_cue_manager show_cue_manager_swell_legacy
 #include "cue_manager_window.cpp"
+#include "reaadr_ui.hpp"
 #include "cue_manager_window_layout.hpp"
-#undef show_cue_manager
+#include "popup_position.hpp"
 
 #include "reaadr_reaper/window_docking.hpp"
 
@@ -48,17 +44,6 @@ HWND find_label_by_vertical_order(HWND hwnd, const char* text, bool bottommost)
   return best;
 }
 
-HWND find_static_label(HWND hwnd, const char* text)
-{
-  return find_label_by_vertical_order(hwnd, text, true);
-}
-
-void set_label_visible(HWND hwnd, const char* text, bool visible, bool bottommost = true)
-{
-  if (HWND label = find_label_by_vertical_order(hwnd, text, bottommost))
-    ShowWindow(label, visible ? SW_SHOW : SW_HIDE);
-}
-
 void move_swell_control(HWND hwnd, int id, int x, int y, int width, int height)
 {
   if (HWND control = GetDlgItem(hwnd, id))
@@ -71,44 +56,6 @@ void move_swell_label(HWND hwnd, const char* text, int x, int y, int width, int 
     SetWindowPos(label, nullptr, x, y, width, height, SWP_NOZORDER);
 }
 
-void sync_swell_tab_labels(HWND hwnd)
-{
-  if (!hwnd || !g_controller) return;
-  const std::string& tab = g_controller->view().active_tab;
-  const bool cues = tab == "cues";
-  const bool import = tab == "import";
-  const bool overlay = tab == "overlay";
-  const bool preferences = tab == "preferences";
-  const bool help = tab == "help";
-
-  const char* editor_labels[] = {"Cue ID", "Character", "Dialogue", "Notes", "Type", "Start", "End", "Status"};
-  for (const char* text : editor_labels)
-    set_label_visible(hwnd, text, cues, true);
-  set_label_visible(hwnd, "Search", cues);
-  set_label_visible(hwnd, "Jump", cues);
-  set_label_visible(hwnd, "Character", cues, false);
-  set_label_visible(hwnd, "Status", cues, false);
-
-  const char* import_labels[] = {
-    "Cue sheet import uses the native transactional parser and renderer.",
-    "Mapping (optional)", "Mode (all/selected/update)", "Characters (; separated)"
-  };
-  for (const char* text : import_labels)
-    set_label_visible(hwnd, text, import);
-
-  const char* overlay_labels[] = {
-    "Text Backgrounds", "Text Color", "Metadata Fields (comma separated)", "Preroll (seconds)"
-  };
-  for (const char* text : overlay_labels)
-    set_label_visible(hwnd, text, overlay);
-
-  const char* preference_labels[] = {"Quick Action 1", "Quick Action 2", "Quick Action 3", "Quick Action 4"};
-  for (const char* text : preference_labels)
-    set_label_visible(hwnd, text, preferences);
-
-  set_label_visible(hwnd, "Search Help", help);
-}
-
 void layout_swell_manager(HWND hwnd)
 {
   if (!hwnd) return;
@@ -117,32 +64,20 @@ void layout_swell_manager(HWND hwnd)
   const int width = static_cast<int>(client.right - client.left);
   const int height = static_cast<int>(client.bottom - client.top);
   constexpr int margin = 16;
-  const bool show_columns = g_controller && g_controller->view().active_tab == "cues";
-  g_columns.layout(hwnd, kColumns, 122, width, show_columns);
-  const int filter_top = show_columns && g_columns.expanded() ? 150 : 122;
-  const bool show_filter = show_columns && g_filter_panel.visible(width, g_controller->view().canonical());
+  g_columns.layout(hwnd, kColumns, 122, width);
+  const int filter_top = g_columns.expanded() ? 150 : 122;
+  const bool show_filter = g_controller && g_filter_panel.visible(width, g_controller->view().canonical());
   g_filter_panel.layout(hwnd, kCueCharacterFilter, filter_top, width, show_filter);
   const int list_top = filter_top + 16 + (show_filter ? CueManagerFilterPanel::kHeight : 0);
   const int content_width = std::max(1, width - margin * 2);
 
-  // Keep all seven native Manager tabs reachable when REAPER gives a narrow
-  // docker. The legacy resource assumed 1180px and pushed Help off-screen.
-  const int tab_ids[] = {kTabImport, kTabCues, kTabSession, kTabReports, kTabOverlay, kTabPreferences, kTabHelp};
-  constexpr int tab_count = static_cast<int>(sizeof(tab_ids) / sizeof(tab_ids[0]));
-  constexpr int tab_gap = 4;
-  const int tab_left = width >= 980 ? 320 : margin;
-  move_swell_label(hwnd, "ReaADR Cue Manager", margin, 15, tab_left - margin, 16);
-  set_label_visible(hwnd, "ReaADR Cue Manager", tab_left > margin);
-  const int available_tabs = std::max(420, width - tab_left - margin);
-  const int tab_width = std::max(58, (available_tabs - tab_gap * (tab_count - 1)) / tab_count);
-  for (int index = 0; index < tab_count; ++index)
-    move_swell_control(hwnd, tab_ids[index], tab_left + index * (tab_width + tab_gap), 10, tab_width, 22);
+  move_swell_label(hwnd, "ReaADR Cue Manager", margin, 13, content_width, 18);
 
   // The cue filter/jump row also needs to contract with the docker rather than
   // retaining the old 1180px coordinates. At the supported minimum width the
   // fields stay usable and Go remains visible.
   const int search_width = std::max(120, std::min(220, width / 5));
-  move_swell_label(hwnd, "Search", margin, 42, 48, 14, false);
+  move_swell_control(hwnd, kSearchLabel, margin, 42, 48, 14);
   move_swell_control(hwnd, kSearchFilter, 66, 40, search_width, 20);
   const int character_label_x = 74 + search_width;
   move_swell_label(hwnd, "Character", character_label_x, 42, 68, 14, false);
@@ -181,7 +116,6 @@ void layout_swell_manager(HWND hwnd)
   move_swell_control(hwnd, kNewCue, trailing_actions + 184, 96, 82, 24);
   move_swell_control(hwnd, kDockButton, compact ? 4 : margin + 398,
                      compact ? 70 : 96, compact ? std::clamp(width - 8, 1, 82) : 82, 24);
-
   const int action_y = std::max(518, height - 40);
   const int dialogue_y = action_y - 26;
   const int identity_y = dialogue_y - 26;
@@ -242,7 +176,6 @@ void layout_swell_manager(HWND hwnd)
     move_swell_label(hwnd, "Character", width, height, 1, 1);
     move_swell_label(hwnd, "Status", width, height, 1, 1);
   }
-  sync_swell_tab_labels(hwnd);
 }
 
 void update_dock_button(HWND hwnd)
@@ -258,22 +191,52 @@ void refresh_external_revision(HWND hwnd)
   if (g_inline_editor.active()) return;
   bool changed = false;
   if (!g_controller->reload_if_project_changed(changed) || !changed) return;
-  refresh_rows(hwnd);
-  apply_tab_visibility(hwnd, g_controller->view().active_tab);
-  update_tab_details(hwnd);
-  sync_swell_tab_labels(hwnd);
+  refresh_rows();
+  if (g_settings_window) update_tab_details(g_settings_window);
 }
 
 void close_swell_manager(HWND hwnd)
 {
   if (!hwnd) return;
   KillTimer(hwnd, kRevisionTimer);
+  if (g_settings_window) DestroyWindow(g_settings_window);
   if (g_controller) g_layout.save(hwnd, *g_controller);
   g_inline_editor.cancel();
   g_hover.dismiss(GetDlgItem(hwnd, kHoverPopup));
   const auto dock = reaper::inspect_window_dock_state(hwnd);
   if (dock.docked()) reaper::remove_window_from_docker(hwnd);
   DestroyWindow(hwnd);
+}
+
+bool show_settings(HWND owner)
+{
+  const bool opening = !g_settings_window;
+  if (opening)
+    CreateDialogParam(nullptr, MAKEINTRESOURCE(kSettingsDialog), owner, settings_proc, 0);
+  if (!g_settings_window) return false;
+  if (opening) center_popup(g_settings_window, owner, WindowCenter::Monitor);
+  ShowWindow(g_settings_window, SW_SHOW);
+  // SWELL may apply the window manager's initial placement during mapping.
+  if (opening) center_popup(g_settings_window, owner, WindowCenter::Monitor);
+  SetForegroundWindow(g_settings_window);
+  return true;
+}
+
+void open_requested_settings_section(HWND owner, CueManagerController& controller)
+{
+  // Route legacy launch requests to Settings while the table stays visible.
+  const auto& tab = controller.view().active_tab;
+  int section = 0;
+  if (tab == "import") section = kTabImport;
+  else if (tab == "session") section = kTabSession;
+  else if (tab == "reports") section = kTabReports;
+  else if (tab == "overlay") section = kTabOverlay;
+  else if (tab == "preferences") section = kTabPreferences;
+  else if (tab == "help") section = kTabHelp;
+  if (section && show_settings(owner)) {
+    SendMessage(g_settings_window, WM_COMMAND, section, 0);
+    controller.set_tab("cues");
+  }
 }
 
 INT_PTR modeless_cue_manager_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
@@ -315,9 +278,9 @@ INT_PTR modeless_cue_manager_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM
     finish_inline_edit(hwnd);
     if (g_inline_editor.active()) return 1;
     if (g_controller && g_controller->navigate_keyboard(wparam != 0))
-      refresh_rows(hwnd);
+      refresh_rows();
     else if (g_controller && !g_controller->view().error.empty())
-      MessageBox(hwnd, g_controller->view().error.c_str(), "ReaADR Cue Manager", 0);
+      show_message(hwnd, g_controller->view().error.c_str(), "ReaADR Cue Manager", 0);
     return 1;
   }
 
@@ -327,7 +290,7 @@ INT_PTR modeless_cue_manager_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM
       GetClientRect(hwnd, &rect);
       if (rect.right < CueManagerFilterPanel::kMinWidth) {
         g_controller->trigger_action("character_filter");
-        refresh_rows(hwnd);
+        refresh_rows();
       } else {
         g_filter_panel.toggle();
         g_filter_panel.refresh(hwnd, *g_controller);
@@ -340,9 +303,9 @@ INT_PTR modeless_cue_manager_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM
     if (g_filter_panel.handle(hwnd, wparam, *g_controller, error, redraw)) {
       if (redraw) {
         if (!error.empty()) g_controller->reload();
-        refresh_rows(hwnd);
+        refresh_rows();
       }
-      if (!error.empty()) MessageBox(hwnd, error.c_str(), "ReaADR Character Filter", 0);
+      if (!error.empty()) show_message(hwnd, error.c_str(), "ReaADR Character Filter", 0);
       return 1;
     }
   }
@@ -358,7 +321,7 @@ INT_PTR modeless_cue_manager_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM
 
   if (message == WM_COMMAND && LOWORD(wparam) == kDockButton) {
     if (!g_layout.toggle(hwnd))
-      MessageBox(hwnd, "REAPER could not change the Cue Manager's dock state.", "ReaADR Cue Manager", 0);
+      show_message(hwnd, "REAPER could not change the Cue Manager's dock state.", "ReaADR Cue Manager", 0);
     update_dock_button(hwnd);
     layout_swell_manager(hwnd);
     return 1;
@@ -370,21 +333,16 @@ INT_PTR modeless_cue_manager_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM
     return 1;
   }
 
-  if (message == WM_NCDESTROY) {
+  if (message == WM_DESTROY) {
+    if (g_settings_window) DestroyWindow(g_settings_window);
     KillTimer(hwnd, kRevisionTimer);
     cue_manager_lifecycle().closed(lifecycle_handle(hwnd));
+    g_window = nullptr;
     g_controller = nullptr;
     return 0;
   }
 
-  const std::string previous_tab = g_controller && message == WM_COMMAND
-    ? g_controller->view().active_tab : std::string{};
-  const INT_PTR handled = cue_manager_proc(hwnd, message, wparam, lparam);
-  if (message == WM_INITDIALOG || message == WM_COMMAND)
-    sync_swell_tab_labels(hwnd);
-  if (message == WM_COMMAND && g_controller && previous_tab != g_controller->view().active_tab)
-    layout_swell_manager(hwnd);
-  return handled;
+  return cue_manager_proc(hwnd, message, wparam, lparam);
 }
 
 } // namespace
@@ -396,6 +354,26 @@ bool handle_cue_manager_key(const MSG& message)
     g_inline_editor.handle_key(window, GetDlgItem(window, kRows), message, *g_controller);
 }
 
+bool show_preferences(CueManagerController& controller)
+{
+  if (g_window) finish_inline_edit(g_window);
+  if (g_inline_editor.active()) return false;
+  g_controller = &controller;
+  if (!show_settings(foreground_popup_owner())) {
+    if (!g_window) g_controller = nullptr;
+    return false;
+  }
+  SendMessage(g_settings_window, WM_COMMAND, kTabPreferences, 0);
+  return true;
+}
+
+bool request_close_preferences()
+{
+  if (g_settings_window) DestroyWindow(g_settings_window);
+  if (!g_window) g_controller = nullptr;
+  return !g_settings_window;
+}
+
 bool show_cue_manager(CueManagerController& controller)
 {
   auto& lifecycle = cue_manager_lifecycle();
@@ -405,14 +383,14 @@ bool show_cue_manager(CueManagerController& controller)
       g_controller = &controller;
       g_frame_rate = controller.display_frame_rate();
       controller.reload();
-      refresh_rows(existing);
-      apply_tab_visibility(existing, controller.view().active_tab);
-      update_tab_details(existing);
+      refresh_rows();
+      if (g_settings_window) update_tab_details(g_settings_window);
       layout_swell_manager(existing);
       SetTimer(existing, kRevisionTimer, kRevisionPollMs, nullptr);
       ShowWindow(existing, SW_SHOW);
       reaper::activate_docked_window(existing);
       SetForegroundWindow(existing);
+      open_requested_settings_section(existing, controller);
       return true;
     }
     lifecycle.closed(lifecycle.window());
@@ -420,26 +398,28 @@ bool show_cue_manager(CueManagerController& controller)
 
   g_controller = &controller;
   g_frame_rate = controller.display_frame_rate();
+  HWND owner = foreground_popup_owner();
   HWND window = CreateDialogParam(
     nullptr, MAKEINTRESOURCE(kDialog), nullptr, modeless_cue_manager_proc, 0);
   if (!window) {
-    g_controller = nullptr;
+    if (!g_settings_window) g_controller = nullptr;
     return false;
   }
 
   if (!lifecycle.begin_open(lifecycle_handle(window))) {
     DestroyWindow(window);
-    g_controller = nullptr;
+    if (!g_settings_window) g_controller = nullptr;
     return false;
   }
 
-  g_layout.open(window, controller);
+  g_layout.open(window, controller, owner);
   layout_swell_manager(window);
   SetTimer(window, kRevisionTimer, kRevisionPollMs, nullptr);
   ShowWindow(window, SW_SHOW);
   if (controller.view().preferences.cue_manager_auto_dock) g_layout.dock(window);
   update_dock_button(window);
   UpdateWindow(window);
+  open_requested_settings_section(window, controller);
   return true;
 }
 

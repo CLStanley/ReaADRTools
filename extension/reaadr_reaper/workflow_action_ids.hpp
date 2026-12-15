@@ -61,7 +61,7 @@ inline constexpr std::array<WorkflowActionDefinition, 13> kMigratedWorkflowActio
   {kJumpToCueCommandName, "ReaADR: Jump To Cue (Native)", &WorkflowActionIds::jump_to_cue},
   {kCueManagerCommandName, "ReaADR: Cue Manager (Native)", &WorkflowActionIds::cue_manager},
   {kImportCueSheetCommandName, "ReaADR: Import Cue Sheet (Native)", &WorkflowActionIds::import_cue_sheet},
-  {kPreferencesCommandName, "ReaADR: Preferences (Native Preview)", &WorkflowActionIds::preferences},
+  {kPreferencesCommandName, "ReaADR: Preferences", &WorkflowActionIds::preferences},
   {kUiTestCommandName, "ReaADR: Native UI Test Window", &WorkflowActionIds::ui_test},
 }};
 

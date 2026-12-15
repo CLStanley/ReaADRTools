@@ -5,6 +5,8 @@
 
 #include <algorithm>
 
+#include "popup_position.hpp"
+
 namespace reaadr::ui {
 
 // A docker owns the docked rectangle. Keep a separate in-memory floating
@@ -14,14 +16,16 @@ public:
   CueManagerWindowLayout(int minimum_width, int minimum_height)
     : minimum_width_(minimum_width), minimum_height_(minimum_height) {}
 
-  void open(HWND hwnd, CueManagerController& controller)
+  void open(HWND hwnd, CueManagerController& controller, HWND owner)
   {
 #ifdef _WIN32
     floating_style_ = GetWindowLongPtrW(hwnd, GWL_STYLE);
     floating_owner_ = GetWindow(hwnd, GW_OWNER);
 #endif
     floating_ = controller.load_window_layout();
+    floating_.has_position = false;
     restore_floating(hwnd);
+    center_popup(hwnd, owner, WindowCenter::Monitor);
     capture_floating(hwnd);
   }
 

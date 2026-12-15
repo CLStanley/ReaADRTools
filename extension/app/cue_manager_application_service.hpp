@@ -2,7 +2,6 @@
 
 #include "reaadr_core/cue_manager_model.hpp"
 #include "reaadr_core/cue_navigation.hpp"
-#include "reaadr_core/overlay_settings.hpp"
 #include "reaadr_reaper/session_render_service.hpp"
 
 #include <cstdint>
@@ -56,13 +55,11 @@ struct CueManagerApplicationApi {
 class CueManagerApplicationService final : public CueManagerMutationService {
 public:
   CueManagerApplicationService(core::SessionModelRepository& sessions,
-                               core::OverlaySettingsRepository& overlay_settings,
                                core::CueSelectionRepository& selections,
                                SessionRenderService& renderer,
                                SessionRenderOptions render_options,
                                CueManagerApplicationApi api = {})
     : sessions_(sessions),
-      overlay_settings_(overlay_settings),
       selections_(selections),
       renderer_(renderer),
       render_options_(std::move(render_options)),
@@ -85,7 +82,6 @@ private:
                    const std::string& selected_cue_key,
                    CueManagerApplicationResult& result);
   core::SessionModelRepository& sessions_;
-  core::OverlaySettingsRepository& overlay_settings_;
   core::CueSelectionRepository& selections_;
   SessionRenderService& renderer_;
   SessionRenderOptions render_options_;

@@ -16,6 +16,8 @@
 #include "../reaadr_core/overlay_settings.hpp"
 #include "../reaadr_ui/cue_status_window.hpp"
 
+#include "reaadr_ui/reaadr_ui.hpp"
+
 #include <reaper_plugin.h>
 #include <reaper_plugin_functions.h>
 
@@ -91,7 +93,7 @@ CueStatusCommandResult set_cue_status_at_current_position(
   result.cue_key = cue->cue_key;
 
   OverlayApplicationService overlay(
-    sessions, overlay_settings, selections, filters,
+    sessions, overlay_settings, selections, filters, project_state,
     {command_frame_rate, empty_overlay_selection, command_refresh_overlay});
   CueStatusApplicationService application(
     sessions, event_log, project, native_transaction_api());
@@ -130,7 +132,7 @@ bool run_native_set_cue_status_command(ReaProject* project)
   if (!result) {
     if (ShowMessageBox) {
       const std::string message = "Cue status was not changed:\n\n" + result.error;
-      ShowMessageBox(message.c_str(), "Set ADR Cue Status", 0);
+      ui::centered_host_message(ShowMessageBox, message.c_str(), "Set ADR Cue Status", 0);
     }
     return false;
   }
@@ -140,7 +142,7 @@ bool run_native_set_cue_status_command(ReaProject* project)
       result.normalized_status + ".\n\nVideo overlay refreshed.";
     if (!result.event_warning.empty())
       message += "\n\nWarning: " + result.event_warning;
-    ShowMessageBox(message.c_str(), "Set ADR Cue Status", 0);
+    ui::centered_host_message(ShowMessageBox, message.c_str(), "Set ADR Cue Status", 0);
   }
   return true;
 }

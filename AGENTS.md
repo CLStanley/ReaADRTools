@@ -45,9 +45,57 @@ Unless the task explicitly requires a different process, use this sequence:
 4. Run targeted verification while iterating.
 5. Run the appropriate final verification available in the current environment.
 6. Inspect the final diff and repository status.
-7. Only then report completion, clearly separating verified behavior from anything that still requires REAPER, another OS, CI, or user testing.
+7. After a native extension change passes the applicable build and tests, install the verified build into the user's regular local REAPER profile for manual testing. Confirm the profile's resource directory, use its `UserPlugins` directory or the repository's platform installer as appropriate, and verify that the installed binary matches the tested build. Keep automated GUI smoke tests in their isolated profile.
+8. Report the installed path and any verification that still requires REAPER, another OS, CI, or user testing. If the install is blocked, report the blocker. If REAPER is running, leave it running and tell the user to relaunch it when ready to load the new build.
 
 ## Task Handling
 - For **New Features**, check the C++ domain core first, then inspect `ReaADR_Core.lua` for transitional behavior that must be ported or kept compatible.
 - For **Bug Fixes**, identify whether the bug is in the Data Model, the Rendering/Sync pipeline, or the UI logic.
 - For **Migration Work**, treat the Lua implementation as a behavior/parity reference while moving real workflow ownership to C++. Preserve the canonical session model, ownership/deletion boundaries, undo/rollback semantics, and the host-provided SWELL/modstub architecture.
+
+## Linux GUI Testing and Host Environment Safety
+
+On NixOS with Hyprland, the temporary Settings smoke runner used Xvfb's
+`-displayfd` option and selected display `:1`. Xvfb replaced the active
+Xwayland socket at `/tmp/.X11-unix/X1` and removed its replacement on exit,
+leaving the desktop's Xwayland process without its socket path. Audit records
+identified Xvfb as the process that removed the socket.
+
+These rules apply to committed helpers, temporary scripts, manual commands,
+and agent-generated test procedures.
+
+- Preserve the host desktop and its active display servers. Never use
+  unrestricted automatic display selection such as `Xvfb -displayfd`,
+  `xvfb-run -a`, or `xvfb-run --auto-servernum`.
+- Assign an explicit headless display in `:87` through `:99`. Before starting
+  Xvfb, check filesystem sockets, symbolic links (including dangling links),
+  display lock files, listening Unix sockets (including abstract endpoints),
+  and relevant running display-server processes. Treat any matching artifact
+  as occupied regardless of its age or the PID recorded in a lock file.
+- If availability or isolation cannot be established, abort the test and
+  report the blocker. Never delete, replace, rename, or modify existing X11
+  sockets or locks to free a display. Keep collision tests mocked or isolated.
+- Track the PID of each Xvfb process started by the current test and shut down
+  only that process. Never terminate an X server started elsewhere or use
+  broad commands such as `pkill Xvfb` or `killall Xvfb`.
+- Set `DISPLAY` only for the test and its descendants. Keep REAPER's
+  configuration and test projects in a dedicated fixture directory. Never
+  modify the desktop session environment or host configuration, or restart
+  Hyprland, Xwayland, SDDM, PipeWire, WirePlumber, or other host services.
+
+From the repository, run `python3 tests/run_linux_gui.py :87 sh path/to/smoke.sh`.
+The helper requires Linux user, mount, network and PID namespaces and the
+`unshare`, `mount`, `Xvfb` and `xset` commands. It performs the host
+preflight, isolates X11 sockets and locks in a private `/tmp` and network
+namespace, waits for the display, and runs the given command. Put REAPER and any
+UI driver (for example `xdotool`) in that same command so they share the
+private display. A dedicated non-hidden fixture directory under `/tmp` is
+also supported as the working directory and is bound into the private
+`/tmp`. Use a different explicit display and fixture directory for each
+simultaneous smoke test. The helper sets private XDG directories by default.
+If REAPER needs fixture settings, set `XDG_CONFIG_HOME` inside the smoke command.
+
+Run `python3 -B tests/test_linux_gui.py -v` for mocked collision and cleanup
+tests. To also exercise simultaneous real Xvfb sessions in private namespaces,
+run `REAADR_TEST_REAL_XVFB=1 python3 -B tests/test_linux_gui.py -v` on a Linux
+system that provides the prerequisites.

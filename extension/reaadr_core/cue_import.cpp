@@ -129,7 +129,7 @@ std::string extension_for_path(const std::string& path)
 char detect_delimiter(const std::string& content, const std::string& path)
 {
   const std::string extension = extension_for_path(path);
-  if (extension == "tsv" || extension == "tab") return '\t';
+  if (extension == "tsv" || extension == "tab" || extension == "xlsx") return '\t';
 
   std::size_t start = 0;
   while (start < content.size() && (content[start] == '\n' || content[start] == '\r')) ++start;
@@ -292,7 +292,11 @@ CueImportResult import_cues(const DelimitedTable& table,
   std::set<std::string> seen_cue_keys;
   std::set<std::string> used_headers;
   for (const auto& [field, source] : result.mapping) {
-    static_cast<void>(field);
+    if (std::find(table.headers.begin(), table.headers.end(), source) == table.headers.end()) {
+      result.error = CueImportError::missing_required_mapping;
+      result.message = "Column '" + source + "' mapped to " + field + " is missing from the cue sheet.";
+      return result;
+    }
     used_headers.insert(source);
   }
 

@@ -325,16 +325,26 @@ and user/dialogue media remains untouched. The public cleanup command and
 model-persistence coordinator now coordinates inspection, project mutation,
 snapshot recovery, and canonical cue persistence in one native transaction;
 the native Manager command is now wired, with in-REAPER smoke testing remaining.
+Clear Character Cues records Lua-compatible `character_completed.*` flags
+with the cue removal. Rebuilds read those project flags and exclude completed
+characters from generated tracks, regions, cue audio, and the video overlay.
+Existing canonical cue records remain available in migrated projects when a
+completion flag is already present. REAPER's project Undo callbacks capture
+the canonical model, session ID index, and completion flags for Undo and Redo.
+The project file continues to store them through project extstate.
 Native character-filter application now also coordinates canonical filter
 state, lane-aware planning, transactional REAPER mutation, and persistence;
 the native Character Filter command is now wired to the REAPER action/menu
 surface, while the existing Lua filter window remains a compatibility UI.
-The native Preferences preview command now reads the shared Manager preference
-repository and overlay profile contract through the native view service; the
-native graphical Preferences surface now exposes the migrated quick-action,
-UI-toggle, and overlay settings controls. The command is also exposed in the
-top-level ReaADR menu, and its project-scoped Manager toggles are editable with
-native validation and Undo.
+The Cue Manager table, character lane picker, region visibility plan, and
+session renderer use the project overlay preroll for overlap lane assignment.
+The open Cue Manager reloads filtered rows when that setting changes, even
+when the canonical session revision stays the same. Refresh Session uses the
+same preroll when rebuilding canonical lane records and generated artifacts.
+The native Preferences command opens the graphical settings window directly
+from the top-level ReaADR Tools menu or the Action List. The window exposes
+quick-action assignments, Manager UI toggles, overlay settings, and other
+workflow sections through the native controller.
 The native Manager Preferences tab also surfaces all four persisted quick-action
 assignments and the Lua-compatible UI toggle states.
 Those four quick-action assignments are now editable through native dropdowns

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../reaadr_core/character_filter.hpp"
+#include "../reaadr_core/cue_cleanup.hpp"
 #include "../reaadr_core/overlay_refresh.hpp"
 #include "../reaadr_core/overlay_settings.hpp"
 #include "../reaadr_core/model_repository.hpp"
@@ -41,9 +42,10 @@ public:
                             core::OverlaySettingsRepository& settings,
                             core::CueSelectionRepository& selections,
                             core::CharacterFilterRepository& filters,
+                            core::ProjectStateStore& project_state,
                             OverlayApplicationApi api)
     : sessions_(sessions), settings_(settings), selections_(selections),
-      filters_(filters), api_(std::move(api)) {}
+      filters_(filters), completion_(project_state), api_(std::move(api)) {}
 
   OverlayApplicationResult refresh();
 
@@ -52,6 +54,7 @@ private:
   core::OverlaySettingsRepository& settings_;
   core::CueSelectionRepository& selections_;
   core::CharacterFilterRepository& filters_;
+  core::CharacterCompletionRepository completion_;
   OverlayApplicationApi api_;
 };
 

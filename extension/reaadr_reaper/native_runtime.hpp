@@ -89,7 +89,7 @@ inline bool shutdown_native_runtime(
 
 inline bool open_native_cue_manager(
   CueManagerSessionConfig config,
-  std::string& error)
+  std::string& error, bool preferences = false)
 {
   if (!config.project) {
     config.project = active_reaper_project();
@@ -98,7 +98,7 @@ inline bool open_native_cue_manager(
       return false;
     }
   }
-  return cue_manager_session_host().open_or_activate(std::move(config), error);
+  return cue_manager_session_host().open_or_activate(std::move(config), error, preferences);
 }
 
 } // namespace reaadr::reaper

@@ -29,7 +29,16 @@
 
 namespace reaadr::ui {
 namespace {
-constexpr int kDialog = 48001;
+constexpr int kDialog = 48001, kSettingsDialog = 48151;
+constexpr int kOverlayBackgroundLabel = 48153;
+constexpr int kOverlayColorLabel = 48154;
+constexpr int kOverlayMetadataLabel = 48155;
+constexpr int kOverlayPrerollLabel = 48156;
+constexpr int kQuickActionLabel1 = 48157;
+constexpr int kQuickActionLabel2 = 48158;
+constexpr int kQuickActionLabel3 = 48159;
+constexpr int kQuickActionLabel4 = 48160;
+constexpr int kHelpSearchLabel = 48161;
 constexpr int kColumns = 48108;
 constexpr int kRows = 48002;
 constexpr int kCueHeader = 48058;
@@ -46,13 +55,14 @@ constexpr int kJumpCueId = 48020, kJump = 48021;
 constexpr int kNewCue = 48022, kAddCue = 48023, kRemoveCue = 48024;
 constexpr int kTabImport = 48025, kTabCues = 48026, kTabSession = 48027;
 constexpr int kTabReports = 48028, kTabOverlay = 48029, kTabPreferences = 48030, kTabHelp = 48031;
-constexpr int kImportBrowse = 48032, kImportRun = 48033, kImportPreview = 48035;
-constexpr int kImportMapping = 48034;
-constexpr int kImportMode = 48036, kImportCharacters = 48037;
+constexpr int kImportRun = 48033, kImportPreview = 48035;
+constexpr int kImportSelected = 48036, kImportUpdate = 48037;
+constexpr int kImportFormats = 48032;
+constexpr int kSearchLabel = 48150;
 constexpr int kSessionValidate = 48039, kSessionRefresh = 48040, kSessionSync = 48041;
 constexpr int kSessionClear = 48051, kSessionFilter = 48052, kSessionGenerate = 48140,
               kSessionDetectDialogue = 48141, kSessionAdoptLegacy = 48145;
-constexpr int kOverlayRefresh = 48042, kPreferencesOpen = 48043;
+constexpr int kOverlayRefresh = 48042;
 constexpr int kOverlayActor = 48059, kOverlayEngineer = 48060,
               kOverlayStudio = 48061, kOverlayMinimal = 48062;
 constexpr int kOverlayEnabled = 48063, kOverlayCueId = 48064, kOverlayCharacter = 48065,
@@ -94,6 +104,8 @@ CueManagerController* g_controller = nullptr;
 bool g_refreshing_rows = false;
 double g_frame_rate = 24.0;
 HWND g_window = nullptr;
+HWND g_settings_window = nullptr;
+std::string g_settings_tab = "import";
 
 std::string display_timecode(const std::string& value)
 {
@@ -160,13 +172,23 @@ void update_timecode_cells(HWND hwnd)
   }
 }
 
-void refresh_rows(HWND hwnd)
+void update_settings_availability()
 {
-  if (!g_controller) return;
+  if (!g_controller || !g_settings_window) return;
+  const bool editable = g_controller->view().canonical();
+  for (const int id : {kCueSync, kCueRefresh, kSessionRefresh, kSessionSync, kSessionClear,
+                       kSessionFilter})
+    EnableWindow(GetDlgItem(g_settings_window, id), editable);
+}
+
+void refresh_rows()
+{
+  const HWND hwnd = g_window;
+  if (!g_controller || !hwnd) return;
+  update_settings_availability();
   const bool editable = g_controller->view().canonical();
   for (const int id : {kNewCue, kAddCue, kRemoveCue, kCueSync, kCueRefresh, kCueRecord,
-                       kCueInfo, kCueCharacterFilter, kSessionRefresh, kSessionSync, kSessionClear,
-                       kSessionFilter, kApplyEdit, kEditCueId, kEditCharacter,
+                       kCueInfo, kCueCharacterFilter, kApplyEdit, kEditCueId, kEditCharacter,
                        kEditStart, kEditEnd, kEditStatus, kEditType, kEditDialogue, kEditNotes})
     EnableWindow(GetDlgItem(hwnd, id), editable);
   SetDlgItemText(hwnd, kCueHeader, g_controller->cue_list_summary().c_str());
@@ -212,10 +234,10 @@ void finish_inline_edit(HWND hwnd)
 {
   if (!g_controller || g_inline_error_open) return;
   std::string error;
-  if (g_inline_editor.finish(*g_controller, error)) refresh_rows(hwnd);
+  if (g_inline_editor.finish(*g_controller, error)) refresh_rows();
   if (!error.empty()) {
     g_inline_error_open = true;
-    MessageBox(hwnd, error.c_str(), "ReaADR Cue Manager", 0);
+    show_message(hwnd, error.c_str(), "ReaADR Cue Manager", 0);
     g_inline_editor.refocus();
     g_inline_error_open = false;
   }
@@ -227,21 +249,14 @@ void apply_tab_visibility(HWND hwnd, const std::string& tab)
   const bool import = tab == "import";
   const bool cues = tab == "cues";
   const int import_controls[] = {
-    kImportMapping, kImportMode, kImportCharacters, kImportBrowse, kImportRun, kImportPreview,
+    kImportFormats, kImportRun, kImportPreview, kImportSelected, kImportUpdate,
   };
   for (const int id : import_controls)
     ShowWindow(GetDlgItem(hwnd, id), import ? SW_SHOW : SW_HIDE);
 
-  const int cue_controls[] = {
-    kRows, kPrevious, kNext, kCharacterFilter, kApplyFilter,
-    kEditDialogue, kEditNotes, kEditType, kEditStart, kEditEnd, kEditStatus,
-    kApplyEdit, kEditCueId, kEditCharacter, kSearchFilter, kStatusFilter,
-    kResetFilter, kJumpCueId, kJump, kNewCue, kAddCue, kRemoveCue, kCueRefresh, kCueSync,
-    kCueRecord, kCueInfo, kCueCharacterFilter, kColumns,
-  };
-  for (const int id : cue_controls)
+  for (const int id : {kCueRefresh, kCueSync})
     ShowWindow(GetDlgItem(hwnd, id), cues ? SW_SHOW : SW_HIDE);
-  ShowWindow(GetDlgItem(hwnd, kCueHeader), cues ? SW_SHOW : SW_HIDE);
+  ShowWindow(GetDlgItem(hwnd, kDetails), import || tab == "help" ? SW_HIDE : SW_SHOW);
 
   const int session_controls[] = {
     kSessionValidate, kSessionRefresh, kSessionSync, kSessionGenerate, kSessionDetectDialogue,
@@ -251,7 +266,8 @@ void apply_tab_visibility(HWND hwnd, const std::string& tab)
     ShowWindow(GetDlgItem(hwnd, id), tab == "session" ? SW_SHOW : SW_HIDE);
 
   ShowWindow(GetDlgItem(hwnd, kOverlayRefresh), tab == "overlay" ? SW_SHOW : SW_HIDE);
-  const int overlay_profiles[] = {kOverlayActor, kOverlayEngineer, kOverlayStudio, kOverlayMinimal};
+  const int overlay_profiles[] = {kOverlayActor, kOverlayEngineer, kOverlayStudio, kOverlayMinimal,
+    kOverlayBackgroundLabel, kOverlayColorLabel, kOverlayMetadataLabel, kOverlayPrerollLabel};
   for (const int id : overlay_profiles)
     ShowWindow(GetDlgItem(hwnd, id), tab == "overlay" ? SW_SHOW : SW_HIDE);
   const int overlay_toggles[] = {kOverlayEnabled, kOverlayCueId, kOverlayCharacter,
@@ -268,16 +284,16 @@ void apply_tab_visibility(HWND hwnd, const std::string& tab)
   ShowWindow(GetDlgItem(hwnd, kOverlayPreroll), tab == "overlay" ? SW_SHOW : SW_HIDE);
   ShowWindow(GetDlgItem(hwnd, kOverlaySaveSettings), tab == "overlay" ? SW_SHOW : SW_HIDE);
   ShowWindow(GetDlgItem(hwnd, kOverlayPrerollEachLoop), tab == "overlay" ? SW_SHOW : SW_HIDE);
-  ShowWindow(GetDlgItem(hwnd, kPreferencesOpen), tab == "preferences" ? SW_SHOW : SW_HIDE);
   ShowWindow(GetDlgItem(hwnd, kPreferencesReload), tab == "preferences" ? SW_SHOW : SW_HIDE);
-  const int quick_controls[] = {kQuickAction1, kQuickAction2, kQuickAction3, kQuickAction4, kQuickActionSave};
+  const int quick_controls[] = {kQuickAction1, kQuickAction2, kQuickAction3, kQuickAction4, kQuickActionSave,
+    kQuickActionLabel1, kQuickActionLabel2, kQuickActionLabel3, kQuickActionLabel4};
   for (const int id : quick_controls)
     ShowWindow(GetDlgItem(hwnd, id), tab == "preferences" ? SW_SHOW : SW_HIDE);
   const int pref_controls[] = {kPrefRememberLayout, kPrefHoverPreview, kPrefTooltips,
                                kPrefNavigationWrap, kPrefAutoDock, kPrefSave};
   for (const int id : pref_controls)
     ShowWindow(GetDlgItem(hwnd, id), tab == "preferences" ? SW_SHOW : SW_HIDE);
-  const int help_controls[] = {kHelpImport, kHelpCues, kHelpOverlay, kHelpReports, kHelpQuickActions};
+  const int help_controls[] = {kHelpImport, kHelpCues, kHelpOverlay, kHelpReports, kHelpQuickActions, kHelpSearchLabel};
   for (const int id : help_controls)
     ShowWindow(GetDlgItem(hwnd, id), tab == "help" ? SW_SHOW : SW_HIDE);
   ShowWindow(GetDlgItem(hwnd, kHelpSearch), tab == "help" ? SW_SHOW : SW_HIDE);
@@ -292,14 +308,16 @@ void update_tab_details(HWND hwnd)
 {
   if (!g_controller) return;
   const auto& view = g_controller->view();
-  std::string details = "Active tab: " + view.active_tab;
-  if (view.active_tab == "session" || view.active_tab == "reports") {
-    details += " | Session: " + view.session_name + " | Cues: " +
+  if (hwnd != g_settings_window) return;
+  const auto& tab = g_settings_tab;
+  std::string details;
+  if (tab == "session" || tab == "reports") {
+    details = "Session: " + view.session_name + " | Cues: " +
       std::to_string(view.total_cues) + " | Revision: " + view.revision;
-  } else if (view.active_tab == "overlay") {
-    details += " | Overlay profile: " + core::detect_overlay_profile(view.preferences.overlay);
-  } else if (view.active_tab == "preferences") {
-    details += " | Hover preview: " + std::string(view.preferences.hover_preview ? "on" : "off") +
+  } else if (tab == "overlay") {
+    details = "Overlay profile: " + core::detect_overlay_profile(view.preferences.overlay);
+  } else if (tab == "preferences") {
+    details = "Hover preview: " + std::string(view.preferences.hover_preview ? "on" : "off") +
       " | Tooltips: " + (view.preferences.tooltips ? "on" : "off") +
       " | Navigation wrap: " + (view.preferences.navigation_wrap ? "on" : "off") +
       " | Quick actions: ";
@@ -307,10 +325,8 @@ void update_tab_details(HWND hwnd)
       if (index) details += ", ";
       details += std::to_string(index + 1) + "=" + view.preferences.quick_actions[index];
     }
-  } else if (view.active_tab == "cues") {
-    details = g_controller->selected_cue_summary();
-  } else if (view.active_tab == "help") {
-    details += " | Select a topic below for native guidance";
+  } else if (tab == "cues") {
+    details = g_controller->cue_list_summary();
   }
   SetDlgItemText(hwnd, kDetails, details.c_str());
 }
@@ -398,10 +414,6 @@ INT_PTR cue_manager_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
       column.cx = columns[i].width;
       ListView_InsertColumn(table, static_cast<int>(i), &column);
     }
-    SetDlgItemText(hwnd, kImportMode, "all");
-    const char* import_modes[] = {"all", "selected", "update"};
-    for (const char* mode : import_modes)
-      SendDlgItemMessage(hwnd, kImportMode, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(mode));
     for (const auto& choice : core::cue_manager_type_choices())
       SendDlgItemMessage(hwnd, kEditType, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(choice.c_str()));
     for (const auto& choice : core::cue_manager_status_choices())
@@ -410,57 +422,17 @@ INT_PTR cue_manager_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
     for (const auto& choice : core::cue_manager_status_choices())
       SendDlgItemMessage(hwnd, kStatusFilter, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(choice.c_str()));
     SetDlgItemText(hwnd, kStatusFilter, "Any");
-    const int quick_ids[] = {kQuickAction1, kQuickAction2, kQuickAction3, kQuickAction4};
-    for (const auto& choice : core::manager_quick_action_choices())
-      for (const int id : quick_ids)
-        SendDlgItemMessage(hwnd, id, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(choice.c_str()));
-    if (g_controller) {
-      const std::string mapping = g_controller->last_import_mapping();
-      if (!mapping.empty()) SetDlgItemText(hwnd, kImportMapping, mapping.c_str());
-      refresh_rows(hwnd);
-    }
-    if (g_controller) {
-      apply_tab_visibility(hwnd, g_controller->view().active_tab);
-      update_tab_details(hwnd);
-      update_overlay_controls(hwnd);
-      update_quick_action_controls(hwnd);
-      update_preference_controls(hwnd);
-    }
+    refresh_rows();
     return 1;
   }
-  if (message == WM_COMMAND && (LOWORD(wparam) == IDOK || LOWORD(wparam) == IDCANCEL)) {
-    if (g_controller) {
-      RECT rect{};
-      if (GetWindowRect(hwnd, &rect)) {
-        core::WindowLayout layout;
-        layout.x = rect.left; layout.y = rect.top;
-        layout.width = rect.right - rect.left; layout.height = rect.bottom - rect.top;
-        layout.dock = reaper::inspect_window_dock_state(hwnd).dock_index;
-        layout.has_position = true;
-        g_controller->save_window_layout(layout);
-      }
-    }
-    if (reaper::inspect_window_dock_state(hwnd).docked()) reaper::remove_window_from_docker(hwnd);
-    DestroyWindow(hwnd);
-    return 1;
-  }
-  if (message == WM_CLOSE) {
-    SendMessage(hwnd, WM_COMMAND, IDCANCEL, 0);
-    return 1;
-  }
-  if (message == WM_DESTROY) {
-    if (g_window == hwnd) g_window = nullptr;
-    g_controller = nullptr;
-    return 1;
-  }
-  if (message == WM_NOTIFY && g_controller && !g_refreshing_rows) {
+  if (message == WM_NOTIFY && hwnd == g_window && g_controller && !g_refreshing_rows) {
     const auto* header = reinterpret_cast<const NMHDR*>(lparam);
     if (header && header->idFrom == kRows) {
       const auto* change = reinterpret_cast<const NMLISTVIEW*>(lparam);
       if (header->code == LVN_COLUMNCLICK) {
         const auto& columns = core::cue_manager_columns();
         if (change->iSubItem >= 0 && static_cast<std::size_t>(change->iSubItem) < columns.size() &&
-            g_controller->sort_by(columns[change->iSubItem].key)) refresh_rows(hwnd);
+            g_controller->sort_by(columns[change->iSubItem].key)) refresh_rows();
       } else if ((header->code == LVN_ITEMCHANGED && (change->uNewState & LVIS_SELECTED))
                  || header->code == NM_CLICK
       ) {
@@ -478,16 +450,16 @@ INT_PTR cue_manager_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
           // Undo the visual highlight as well as the persisted selection; the
           // refresh guard suppresses recursive notifications while rebuilding.
           const auto error = g_controller->view().error;
-          refresh_rows(hwnd);
-          if (!error.empty()) MessageBox(hwnd, error.c_str(), "ReaADR Cue Manager", 0);
+          refresh_rows();
+          if (!error.empty()) show_message(hwnd, error.c_str(), "ReaADR Cue Manager", 0);
         }
       } else if (header->code == NM_DBLCLK && g_controller->view().canonical()) {
         if (g_inline_editor.active()) { finish_inline_edit(hwnd); return 0; }
         std::string error;
         if (g_inline_editor.begin(hwnd, GetDlgItem(hwnd, kRows), GetDlgItem(hwnd, kInlineEdit),
                                   change->iItem, change->iSubItem, g_frame_rate, *g_controller, error))
-          refresh_rows(hwnd);
-        if (!error.empty()) MessageBox(hwnd, error.c_str(), "ReaADR Cue Manager", 0);
+          refresh_rows();
+        if (!error.empty()) show_message(hwnd, error.c_str(), "ReaADR Cue Manager", 0);
       }
     }
   }
@@ -497,58 +469,20 @@ INT_PTR cue_manager_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
     GetDlgItemText(hwnd, kCharacterFilter, character, sizeof(character));
     GetDlgItemText(hwnd, kStatusFilter, status, sizeof(status));
     if (std::strcmp(status, "Any") == 0) status[0] = '\0';
-    if (g_controller && g_controller->set_filters(query, character, status)) refresh_rows(hwnd);
+    if (g_controller && g_controller->set_filters(query, character, status)) refresh_rows();
     return 1;
   }
-  if (message == WM_COMMAND) {
+  if (message == WM_COMMAND && g_controller) {
     const int command = LOWORD(wparam);
-    const char* tab = command == kTabImport ? "import" : command == kTabCues ? "cues" :
-      command == kTabSession ? "session" : command == kTabReports ? "reports" :
-      command == kTabOverlay ? "overlay" : command == kTabPreferences ? "preferences" :
-      command == kTabHelp ? "help" : nullptr;
-    if (tab && g_controller && g_controller->set_tab(tab)) {
-      const std::string title = "ReaADR Manager - " + g_controller->view().active_tab;
-      SetWindowText(hwnd, title.c_str());
-      apply_tab_visibility(hwnd, g_controller->view().active_tab);
+    if (command == kImportRun || command == kImportPreview ||
+        command == kImportSelected || command == kImportUpdate) {
+      const char* mode = command == kImportSelected ? "selected" :
+                         command == kImportUpdate ? "update" : "all";
+      g_controller->trigger_import({}, command == kImportPreview, mode, {});
+      refresh_rows();
       update_tab_details(hwnd);
-      update_overlay_controls(hwnd);
-      update_quick_action_controls(hwnd);
-      update_preference_controls(hwnd);
       return 1;
     }
-  }
-  if (message == WM_COMMAND && LOWORD(wparam) == kImportBrowse) {
-    if (g_controller) {
-      char mapping[2048] = {};
-      char mode[64] = {}, characters[512] = {};
-      GetDlgItemText(hwnd, kImportMapping, mapping, sizeof(mapping));
-      GetDlgItemText(hwnd, kImportMode, mode, sizeof(mode));
-      GetDlgItemText(hwnd, kImportCharacters, characters, sizeof(characters));
-      g_controller->trigger_import(mapping, true, mode, characters);
-    }
-    return 1;
-  }
-  if (message == WM_COMMAND && LOWORD(wparam) == kImportRun) {
-    if (g_controller) {
-      char mapping[2048] = {};
-      char mode[64] = {}, characters[512] = {};
-      GetDlgItemText(hwnd, kImportMapping, mapping, sizeof(mapping));
-      GetDlgItemText(hwnd, kImportMode, mode, sizeof(mode));
-      GetDlgItemText(hwnd, kImportCharacters, characters, sizeof(characters));
-      g_controller->trigger_import(mapping, false, mode, characters);
-    }
-    return 1;
-  }
-  if (message == WM_COMMAND && LOWORD(wparam) == kImportPreview) {
-    if (g_controller) {
-      char mapping[2048] = {};
-      char mode[64] = {}, characters[512] = {};
-      GetDlgItemText(hwnd, kImportMapping, mapping, sizeof(mapping));
-      GetDlgItemText(hwnd, kImportMode, mode, sizeof(mode));
-      GetDlgItemText(hwnd, kImportCharacters, characters, sizeof(characters));
-      g_controller->trigger_import(mapping, true, mode, characters);
-    }
-    return 1;
   }
   if (message == WM_COMMAND &&
       (LOWORD(wparam) == kSessionValidate || LOWORD(wparam) == kSessionRefresh ||
@@ -564,10 +498,10 @@ INT_PTR cue_manager_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
         LOWORD(wparam) == kSessionAdoptLegacy ? "adopt_legacy_project" : "sync_regions";
       g_controller->trigger_action(action);
       if (g_controller->reload()) {
-        refresh_rows(hwnd);
+        refresh_rows();
         update_tab_details(hwnd);
       } else {
-        MessageBox(hwnd, g_controller->view().error.c_str(), "ReaADR Cue Manager", 0);
+        show_message(hwnd, g_controller->view().error.c_str(), "ReaADR Cue Manager", 0);
       }
     }
     return 1;
@@ -576,16 +510,16 @@ INT_PTR cue_manager_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
     if (g_controller) {
       std::string character;
       char buffer[512] = {};
-      GetDlgItemText(hwnd, kCharacterFilter, buffer, sizeof(buffer));
+      GetDlgItemText(g_window, kCharacterFilter, buffer, sizeof(buffer));
       character = buffer;
       std::string prompt = "Clear generated cues";
       if (!character.empty()) prompt += " for " + character;
       prompt += "?\n\nThis rebuilds the native generated cue artifacts for the selected scope.";
-      if (MessageBox(hwnd, prompt.c_str(), "ReaADR Cue Manager", MB_YESNO | MB_ICONWARNING) == IDYES) {
+      if (show_message(hwnd, prompt.c_str(), "ReaADR Cue Manager", MB_YESNO | MB_ICONWARNING) == IDYES) {
         g_controller->trigger_action("clear_character_cues");
         if (!g_controller->view().error.empty())
-          MessageBox(hwnd, g_controller->view().error.c_str(), "ReaADR Cue Manager", 0);
-        else if (g_controller->reload()) { refresh_rows(hwnd); update_tab_details(hwnd); }
+          show_message(hwnd, g_controller->view().error.c_str(), "ReaADR Cue Manager", 0);
+        else if (g_controller->reload()) { refresh_rows(); update_tab_details(hwnd); }
       }
     }
     return 1;
@@ -594,17 +528,16 @@ INT_PTR cue_manager_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
     if (g_controller) {
       g_controller->trigger_action("character_filter");
       if (!g_controller->view().error.empty())
-        MessageBox(hwnd, g_controller->view().error.c_str(), "ReaADR Cue Manager", 0);
-      else if (g_controller->reload()) { refresh_rows(hwnd); update_tab_details(hwnd); }
+        show_message(hwnd, g_controller->view().error.c_str(), "ReaADR Cue Manager", 0);
+      else if (g_controller->reload()) { refresh_rows(); update_tab_details(hwnd); }
     }
     return 1;
   }
-  if (message == WM_COMMAND &&
-      (LOWORD(wparam) == kOverlayRefresh || LOWORD(wparam) == kPreferencesOpen)) {
+  if (message == WM_COMMAND && LOWORD(wparam) == kOverlayRefresh) {
     if (g_controller) {
-      g_controller->trigger_action(LOWORD(wparam) == kOverlayRefresh ? "refresh_overlay" : "preferences");
+      g_controller->trigger_action("refresh_overlay");
       if (!g_controller->view().error.empty())
-        MessageBox(hwnd, g_controller->view().error.c_str(), "ReaADR Cue Manager", 0);
+        show_message(hwnd, g_controller->view().error.c_str(), "ReaADR Cue Manager", 0);
       else if (g_controller->reload()) {
         update_tab_details(hwnd);
         update_overlay_controls(hwnd);
@@ -621,7 +554,7 @@ INT_PTR cue_manager_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
         LOWORD(wparam) == kOverlayStudio ? "studio" : "minimal";
       g_controller->trigger_action(std::string("overlay_profile:") + profile);
       if (!g_controller->view().error.empty())
-        MessageBox(hwnd, g_controller->view().error.c_str(), "ReaADR Cue Manager", 0);
+        show_message(hwnd, g_controller->view().error.c_str(), "ReaADR Cue Manager", 0);
       else if (g_controller->reload()) { update_tab_details(hwnd); update_overlay_controls(hwnd); }
     }
     return 1;
@@ -631,7 +564,7 @@ INT_PTR cue_manager_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
       if (const char* key = overlay_key_for_control(LOWORD(wparam))) {
         g_controller->trigger_action(std::string("overlay_toggle:") + key);
         if (!g_controller->view().error.empty())
-          MessageBox(hwnd, g_controller->view().error.c_str(), "ReaADR Cue Manager", 0);
+          show_message(hwnd, g_controller->view().error.c_str(), "ReaADR Cue Manager", 0);
         else if (g_controller->reload()) { update_tab_details(hwnd); update_overlay_controls(hwnd); }
       }
     }
@@ -643,7 +576,7 @@ INT_PTR cue_manager_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
       g_controller->trigger_action(std::string("overlay_text_color:") +
         (LOWORD(wparam) == kOverlayTextYellow ? "yellow" : "white"));
       if (!g_controller->view().error.empty())
-        MessageBox(hwnd, g_controller->view().error.c_str(), "ReaADR Cue Manager", 0);
+        show_message(hwnd, g_controller->view().error.c_str(), "ReaADR Cue Manager", 0);
       else if (g_controller->reload()) { update_tab_details(hwnd); update_overlay_controls(hwnd); }
     }
     return 1;
@@ -652,7 +585,7 @@ INT_PTR cue_manager_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
     if (g_controller) {
       g_controller->trigger_action("overlay_toggle:include_preroll_each_loop");
       if (!g_controller->view().error.empty())
-        MessageBox(hwnd, g_controller->view().error.c_str(), "ReaADR Cue Manager", 0);
+        show_message(hwnd, g_controller->view().error.c_str(), "ReaADR Cue Manager", 0);
       else if (g_controller->reload()) { update_tab_details(hwnd); update_overlay_controls(hwnd); }
     }
     return 1;
@@ -664,8 +597,12 @@ INT_PTR cue_manager_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
       GetDlgItemText(hwnd, kOverlayPreroll, preroll, sizeof(preroll));
       g_controller->trigger_action(std::string("overlay_settings:") + metadata + "|" + preroll);
       if (!g_controller->view().error.empty())
-        MessageBox(hwnd, g_controller->view().error.c_str(), "ReaADR Cue Manager", 0);
-      else if (g_controller->reload()) { update_tab_details(hwnd); update_overlay_controls(hwnd); }
+        show_message(hwnd, g_controller->view().error.c_str(), "ReaADR Cue Manager", 0);
+      else {
+        refresh_rows();
+        update_tab_details(hwnd);
+        update_overlay_controls(hwnd);
+      }
     }
     return 1;
   }
@@ -685,7 +622,7 @@ INT_PTR cue_manager_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
       }
       g_controller->trigger_action(action);
       if (!g_controller->view().error.empty())
-        MessageBox(hwnd, g_controller->view().error.c_str(), "ReaADR Cue Manager", 0);
+        show_message(hwnd, g_controller->view().error.c_str(), "ReaADR Cue Manager", 0);
       else if (g_controller->reload()) { update_tab_details(hwnd); update_quick_action_controls(hwnd); }
     }
     return 1;
@@ -705,7 +642,7 @@ INT_PTR cue_manager_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
       }
       g_controller->trigger_action(action);
       if (!g_controller->view().error.empty())
-        MessageBox(hwnd, g_controller->view().error.c_str(), "ReaADR Cue Manager", 0);
+        show_message(hwnd, g_controller->view().error.c_str(), "ReaADR Cue Manager", 0);
       else if (g_controller->reload()) { update_tab_details(hwnd); update_preference_controls(hwnd); }
     }
     return 1;
@@ -721,7 +658,7 @@ INT_PTR cue_manager_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
       LOWORD(wparam) == kHelpReports ?
       "Reports can export cue and recording information for review or spreadsheet workflows. Export remains available from the established ReaADR action surface." :
       "Quick Actions are exposed through the ReaADR action and menu surface. Use Session Tools for validation, refresh, and region synchronization.";
-    MessageBox(hwnd, text, title, 0);
+    show_message(hwnd, text, title, 0);
     return 1;
   }
   if (message == WM_COMMAND && LOWORD(wparam) == kHelpSearchRun) {
@@ -740,7 +677,7 @@ INT_PTR cue_manager_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
       value.find("quick") != std::string::npos || value.find("preference") != std::string::npos ?
       "Preferences Help: configure quick actions and persisted Manager UI toggles." :
       "Search topics: import, cues, overlay, reports, quick actions, preferences.";
-    MessageBox(hwnd, result, "ReaADR Manager Help", 0);
+    show_message(hwnd, result, "ReaADR Manager Help", 0);
     return 1;
   }
   if (message == WM_COMMAND && LOWORD(wparam) == kReportsSummary) {
@@ -761,7 +698,7 @@ INT_PTR cue_manager_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
       summary += "\n\nStatuses:";
       for (const auto& entry : statuses)
         summary += "\n  " + entry.first + ": " + std::to_string(entry.second);
-      MessageBox(hwnd, summary.c_str(), "ReaADR Session Summary", 0);
+      show_message(hwnd, summary.c_str(), "ReaADR Session Summary", 0);
     }
     return 1;
   }
@@ -773,7 +710,7 @@ INT_PTR cue_manager_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
         LOWORD(wparam) == kReportsTiming ? "export_timing_report" : "export_session_metadata";
       g_controller->trigger_action(action);
       if (!g_controller->view().error.empty())
-        MessageBox(hwnd, g_controller->view().error.c_str(), "ReaADR Cue Manager", 0);
+        show_message(hwnd, g_controller->view().error.c_str(), "ReaADR Cue Manager", 0);
     }
     return 1;
   }
@@ -781,8 +718,8 @@ INT_PTR cue_manager_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
     if (g_controller) {
       g_controller->trigger_action(LOWORD(wparam) == kCueRecord ? "record_cue" : "cue_info");
       if (!g_controller->view().error.empty())
-        MessageBox(hwnd, g_controller->view().error.c_str(), "ReaADR Cue Manager", 0);
-      else if (g_controller->reload()) refresh_rows(hwnd);
+        show_message(hwnd, g_controller->view().error.c_str(), "ReaADR Cue Manager", 0);
+      else if (g_controller->reload()) refresh_rows();
     }
     return 1;
   }
@@ -790,7 +727,7 @@ INT_PTR cue_manager_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
     SetDlgItemText(hwnd, kSearchFilter, "");
     SetDlgItemText(hwnd, kCharacterFilter, "");
     SetDlgItemText(hwnd, kStatusFilter, "Any");
-    if (g_controller && g_controller->set_filters({}, {}, {})) refresh_rows(hwnd);
+    if (g_controller && g_controller->set_filters({}, {}, {})) refresh_rows();
     return 1;
   }
   if (message == WM_COMMAND && LOWORD(wparam) == kJump) {
@@ -798,9 +735,9 @@ INT_PTR cue_manager_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
     GetDlgItemText(hwnd, kJumpCueId, cue_id, sizeof(cue_id));
     std::string error;
     if (g_controller && g_controller->navigate_to_id(cue_id, error)) {
-      refresh_rows(hwnd);
+      refresh_rows();
     }
-    else if (!error.empty()) MessageBox(nullptr, error.c_str(), "ReaADR Cue Manager", 0);
+    else if (!error.empty()) show_message(nullptr, error.c_str(), "ReaADR Cue Manager", 0);
     return 1;
   }
   if (message == WM_COMMAND && LOWORD(wparam) == kNewCue) {
@@ -822,23 +759,23 @@ INT_PTR cue_manager_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
       cue.notes = notes; cue.cue_type = type; cue.status = status;
       cue.start_time = start; cue.end_time = end;
       std::string error;
-      if (g_controller->add_cue(cue, error)) refresh_rows(hwnd);
-      else if (!error.empty()) MessageBox(nullptr, error.c_str(), "ReaADR Cue Manager", 0);
+      if (g_controller->add_cue(cue, error)) refresh_rows();
+      else if (!error.empty()) show_message(nullptr, error.c_str(), "ReaADR Cue Manager", 0);
     }
     return 1;
   }
   if (message == WM_COMMAND && LOWORD(wparam) == kRemoveCue) {
     const core::CueManagerRow* row = g_controller ? g_controller->selected_row() : nullptr;
     if (!row) {
-      MessageBox(nullptr, "Select a cue before removing it.", "ReaADR Cue Manager", 0);
+      show_message(nullptr, "Select a cue before removing it.", "ReaADR Cue Manager", 0);
       return 1;
     }
     const std::string prompt = "Remove cue " + row->cue_key + " (" + row->character +
       ")?\n\nRemaining cues will be renumbered and cue regions and audio will be rebuilt.";
-    if (MessageBox(hwnd, prompt.c_str(), "ReaADR Cue Manager", MB_YESNO | MB_ICONWARNING) == IDYES) {
+    if (show_message(hwnd, prompt.c_str(), "ReaADR Cue Manager", MB_YESNO | MB_ICONWARNING) == IDYES) {
       std::string error;
-      if (g_controller->remove_selected(error)) refresh_rows(hwnd);
-      else if (!error.empty()) MessageBox(nullptr, error.c_str(), "ReaADR Cue Manager", 0);
+      if (g_controller->remove_selected(error)) refresh_rows();
+      else if (!error.empty()) show_message(nullptr, error.c_str(), "ReaADR Cue Manager", 0);
     }
     return 1;
   }
@@ -859,119 +796,172 @@ INT_PTR cue_manager_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
       edit.cue_type = type; edit.status = status;
       edit.start_time = start; edit.end_time = end;
       std::string error;
-      if (g_controller->edit_selected(edit, error)) refresh_rows(hwnd);
-      else if (!error.empty()) MessageBox(nullptr, error.c_str(), "ReaADR Cue Manager", 0);
+      if (g_controller->edit_selected(edit, error)) refresh_rows();
+      else if (!error.empty()) show_message(nullptr, error.c_str(), "ReaADR Cue Manager", 0);
     }
     return 1;
   }
   if (message == WM_COMMAND && (LOWORD(wparam) == kPrevious || LOWORD(wparam) == kNext)) {
     if (g_controller) {
       const bool moved = LOWORD(wparam) == kNext ? g_controller->navigate_next() : g_controller->navigate_previous();
-      if (moved) refresh_rows(hwnd);
+      if (moved) refresh_rows();
       else if (!g_controller->view().error.empty())
-        MessageBox(hwnd, g_controller->view().error.c_str(), "ReaADR Cue Manager", 0);
+        show_message(hwnd, g_controller->view().error.c_str(), "ReaADR Cue Manager", 0);
     }
     return 1;
   }
   return 0;
 }
 
+INT_PTR settings_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
+{
+  if (message == WM_INITDIALOG) {
+    g_settings_window = hwnd;
+    g_settings_tab = "import";
+    const int quick_ids[] = {kQuickAction1, kQuickAction2, kQuickAction3, kQuickAction4};
+    for (const auto& choice : core::manager_quick_action_choices())
+      for (const int id : quick_ids)
+        SendDlgItemMessage(hwnd, id, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(choice.c_str()));
+    SendMessage(hwnd, WM_COMMAND, kTabImport, 0);
+    update_settings_availability();
+    return 1;
+  }
+  if (message == WM_CLOSE || (message == WM_COMMAND && LOWORD(wparam) == IDCANCEL)) {
+    DestroyWindow(hwnd);
+    return 1;
+  }
+  if (message == WM_DESTROY) {
+    g_settings_window = nullptr;
+    return 0;
+  }
+  if (message == WM_COMMAND && g_controller) {
+    const int command = LOWORD(wparam);
+    const char* tab = command == kTabImport ? "import" : command == kTabCues ? "cues" :
+      command == kTabSession ? "session" : command == kTabReports ? "reports" :
+      command == kTabOverlay ? "overlay" : command == kTabPreferences ? "preferences" :
+      command == kTabHelp ? "help" : nullptr;
+    if (tab) {
+      g_settings_tab = tab;
+      apply_tab_visibility(hwnd, g_settings_tab);
+      update_tab_details(hwnd);
+      update_overlay_controls(hwnd);
+      update_quick_action_controls(hwnd);
+      update_preference_controls(hwnd);
+      for (const int id : {kTabImport, kTabCues, kTabSession, kTabReports,
+                           kTabOverlay, kTabPreferences, kTabHelp})
+        EnableWindow(GetDlgItem(hwnd, id), id != command);
+      return 1;
+    }
+  }
+  return cue_manager_proc(hwnd, message, wparam, lparam);
+}
+
+// SWELL's explicit-scale macro masks a flag that only macOS defines.
+#pragma push_macro("SWELL_DLG_WS_DEFAULT_SCALING")
+#ifndef SWELL_DLG_WS_DEFAULT_SCALING
+#define SWELL_DLG_WS_DEFAULT_SCALING 0
+#endif
+SWELL_DEFINE_DIALOG_RESOURCE_BEGIN(kSettingsDialog, SWELL_DLG_WS_FLIPPED,
+  "ReaADR Settings", 1064, 390, 1.0)
+BEGIN
+  PUSHBUTTON "Import", kTabImport, 16, 10, 72, 22
+  PUSHBUTTON "Cues", kTabCues, 92, 10, 72, 22
+  PUSHBUTTON "Sessions", kTabSession, 168, 10, 72, 22
+  PUSHBUTTON "Reports", kTabReports, 244, 10, 72, 22
+  PUSHBUTTON "Overlay", kTabOverlay, 320, 10, 72, 22
+  PUSHBUTTON "Preferences", kTabPreferences, 396, 10, 92, 22
+  PUSHBUTTON "Help", kTabHelp, 492, 10, 72, 22
+  LTEXT "Cue sheets: CSV, TSV, TAB, TXT, or XLSX", kImportFormats, 16, 48, 265, 15
+  PUSHBUTTON "Choose Cue Sheet...", kImportRun, 16, 70, 200, 24
+  PUSHBUTTON "Preview Cue Sheet...", kImportPreview, 16, 100, 200, 24
+  PUSHBUTTON "Import Selected Characters...", kImportSelected, 16, 130, 200, 24
+  PUSHBUTTON "Update Existing Characters...", kImportUpdate, 16, 160, 200, 24
+  PUSHBUTTON "Refresh Session", kCueRefresh, 16, 92, 140, 24
+  PUSHBUTTON "Update Cues From Regions", kCueSync, 164, 92, 180, 24
+  PUSHBUTTON "Check Session", kSessionValidate, 16, 92, 120, 24
+  PUSHBUTTON "Refresh Session", kSessionRefresh, 142, 92, 120, 24
+  PUSHBUTTON "Update From Regions", kSessionSync, 268, 92, 150, 24
+  PUSHBUTTON "Generate From Markers/Regions", kSessionGenerate, 428, 92, 190, 24
+  PUSHBUTTON "Adopt Existing Regions", kSessionAdoptLegacy, 16, 156, 180, 24
+  PUSHBUTTON "Detect Dialogue", kSessionDetectDialogue, 628, 92, 130, 24
+  PUSHBUTTON "Clear Character Cues", kSessionClear, 768, 92, 150, 24
+  PUSHBUTTON "Character Filter", kSessionFilter, 928, 92, 120, 24
+  PUSHBUTTON "Refresh Video Overlay", kOverlayRefresh, 16, 92, 160, 24
+  PUSHBUTTON "Actor", kOverlayActor, 184, 92, 80, 24
+  PUSHBUTTON "Engineer", kOverlayEngineer, 272, 92, 90, 24
+  PUSHBUTTON "Studio", kOverlayStudio, 370, 92, 80, 24
+  PUSHBUTTON "Minimal", kOverlayMinimal, 458, 92, 80, 24
+  CHECKBOX "Enable video overlay", kOverlayEnabled, 16, 132, 180, 20
+  CHECKBOX "Cue ID", kOverlayCueId, 16, 158, 120, 20
+  CHECKBOX "Character", kOverlayCharacter, 144, 158, 120, 20
+  CHECKBOX "Dialogue", kOverlayDialogue, 272, 158, 120, 20
+  CHECKBOX "Status", kOverlayStatus, 400, 158, 100, 20
+  CHECKBOX "Cue Timecode", kOverlayCueTimecode, 16, 184, 130, 20
+  CHECKBOX "Project Timer", kOverlayProjectTimer, 154, 184, 130, 20
+  CHECKBOX "Visual Cue", kOverlayVisualCue, 292, 184, 110, 20
+  CHECKBOX "Direction", kOverlayDirection, 410, 184, 100, 20
+  CHECKBOX "Cue Type", kOverlayCueType, 518, 184, 100, 20
+  CHECKBOX "Streamer", kOverlayStreamer, 626, 184, 100, 20
+  CHECKBOX "Flash", kOverlayFlash, 734, 184, 80, 20
+  CHECKBOX "Metadata", kOverlayMetadata, 822, 184, 100, 20
+  LTEXT "Text Backgrounds", kOverlayBackgroundLabel, 16, 214, 160, 16
+  CHECKBOX "Cue ID", kOverlayBgCueId, 16, 236, 100, 20
+  CHECKBOX "Character", kOverlayBgCharacter, 124, 236, 110, 20
+  CHECKBOX "Cue Timecode", kOverlayBgCueTimecode, 242, 236, 130, 20
+  CHECKBOX "Project Timer", kOverlayBgProjectTimer, 380, 236, 130, 20
+  CHECKBOX "Dialogue", kOverlayBgDialogue, 518, 236, 100, 20
+  CHECKBOX "Direction", kOverlayBgDirection, 626, 236, 100, 20
+  CHECKBOX "Cue Type", kOverlayBgCueType, 734, 236, 100, 20
+  CHECKBOX "Status", kOverlayBgStatus, 842, 236, 90, 20
+  CHECKBOX "Metadata", kOverlayBgMetadata, 940, 236, 100, 20
+  LTEXT "Text Color", kOverlayColorLabel, 16, 268, 90, 16
+  PUSHBUTTON "White", kOverlayTextWhite, 112, 264, 80, 24
+  PUSHBUTTON "Yellow", kOverlayTextYellow, 200, 264, 80, 24
+  LTEXT "Metadata Fields (comma separated)", kOverlayMetadataLabel, 16, 298, 210, 16
+  EDITTEXT kOverlayMetadataFields, 232, 294, 500, 20, ES_AUTOHSCROLL
+  LTEXT "Preroll (seconds)", kOverlayPrerollLabel, 16, 328, 110, 16
+  EDITTEXT kOverlayPreroll, 132, 324, 90, 20, ES_AUTOHSCROLL
+  CHECKBOX "Include pre-roll each loop", kOverlayPrerollEachLoop, 232, 322, 180, 20
+  PUSHBUTTON "Save Overlay Settings", kOverlaySaveSettings, 420, 320, 170, 24
+  PUSHBUTTON "Reload Preferences", kPreferencesReload, 16, 92, 150, 24
+  LTEXT "Quick Action 1", kQuickActionLabel1, 16, 132, 100, 16
+  COMBOBOX kQuickAction1, 122, 128, 220, 100, CBS_DROPDOWNLIST | WS_VSCROLL
+  LTEXT "Quick Action 2", kQuickActionLabel2, 16, 162, 100, 16
+  COMBOBOX kQuickAction2, 122, 158, 220, 100, CBS_DROPDOWNLIST | WS_VSCROLL
+  LTEXT "Quick Action 3", kQuickActionLabel3, 16, 192, 100, 16
+  COMBOBOX kQuickAction3, 122, 188, 220, 100, CBS_DROPDOWNLIST | WS_VSCROLL
+  LTEXT "Quick Action 4", kQuickActionLabel4, 16, 222, 100, 16
+  COMBOBOX kQuickAction4, 122, 218, 220, 100, CBS_DROPDOWNLIST | WS_VSCROLL
+  PUSHBUTTON "Save Quick Actions", kQuickActionSave, 360, 128, 160, 24
+  CHECKBOX "Remember window layout", kPrefRememberLayout, 360, 168, 220, 20
+  CHECKBOX "Show cue preview on hover", kPrefHoverPreview, 360, 194, 220, 20
+  CHECKBOX "Show tooltips", kPrefTooltips, 360, 220, 160, 20
+  CHECKBOX "Wrap cue navigation", kPrefNavigationWrap, 360, 246, 180, 20
+  CHECKBOX "Open Cue Manager docked", kPrefAutoDock, 360, 272, 220, 20
+  PUSHBUTTON "Save UI Preferences", kPrefSave, 360, 304, 160, 24
+  PUSHBUTTON "Import Help", kHelpImport, 16, 92, 120, 24
+  PUSHBUTTON "Cue Help", kHelpCues, 142, 92, 100, 24
+  PUSHBUTTON "Overlay Help", kHelpOverlay, 248, 92, 110, 24
+  PUSHBUTTON "Reports Help", kHelpReports, 364, 92, 110, 24
+  PUSHBUTTON "Quick Actions", kHelpQuickActions, 480, 92, 120, 24
+  LTEXT "Search Help", kHelpSearchLabel, 16, 132, 90, 16
+  EDITTEXT kHelpSearch, 112, 128, 360, 20, ES_AUTOHSCROLL
+  PUSHBUTTON "Search", kHelpSearchRun, 480, 126, 90, 24
+  PUSHBUTTON "Session Summary", kReportsSummary, 16, 92, 140, 24
+  PUSHBUTTON "Export Cue Sheet CSV", kReportsExport, 164, 92, 160, 24
+  PUSHBUTTON "Export Timing Report", kReportsTiming, 332, 92, 160, 24
+  PUSHBUTTON "Export Session Metadata", kReportsMetadata, 500, 92, 180, 24
+  EDITTEXT kDetails, 16, 52, 1032, 20, ES_AUTOHSCROLL | ES_READONLY
+  DEFPUSHBUTTON "Close", IDCANCEL, 958, 354, 90, 24
+END
+SWELL_DEFINE_DIALOG_RESOURCE_END(kSettingsDialog)
+#pragma pop_macro("SWELL_DLG_WS_DEFAULT_SCALING")
+
 SWELL_DEFINE_DIALOG_RESOURCE_BEGIN2(kDialog, SWELL_DLG_WS_FLIPPED,
   "ReaADR Tools - Cue Manager", 1180, 820)
 BEGIN
   LTEXT "ReaADR Cue Manager", -1, 16, 12, 300, 16
-  PUSHBUTTON "Import", kTabImport, 320, 10, 72, 22
-  PUSHBUTTON "Cues", kTabCues, 396, 10, 72, 22
-  PUSHBUTTON "Session", kTabSession, 472, 10, 72, 22
-  PUSHBUTTON "Reports", kTabReports, 548, 10, 72, 22
-  PUSHBUTTON "Overlay", kTabOverlay, 624, 10, 72, 22
-  PUSHBUTTON "Preferences", kTabPreferences, 700, 10, 92, 22
-  PUSHBUTTON "Help", kTabHelp, 796, 10, 72, 22
-  LTEXT "Cue sheet import uses the native transactional parser and renderer.", -1, 16, 70, 620, 16
-  LTEXT "Mapping (optional)", -1, 16, 92, 110, 16
-  EDITTEXT kImportMapping, 126, 90, 500, 20, ES_AUTOHSCROLL
-  LTEXT "Mode (all/selected/update)", -1, 16, 118, 150, 16
-  COMBOBOX kImportMode, 126, 116, 120, 80, CBS_DROPDOWNLIST | WS_VSCROLL
-  LTEXT "Characters (; separated)", -1, 260, 118, 150, 16
-  EDITTEXT kImportCharacters, 414, 116, 300, 20, ES_AUTOHSCROLL
-  PUSHBUTTON "Preview Cue Sheet", kImportBrowse, 650, 66, 130, 24
-  PUSHBUTTON "Import", kImportRun, 786, 66, 80, 24
-  PUSHBUTTON "Preview Headers", kImportPreview, 872, 66, 120, 24
-  PUSHBUTTON "Check Session", kSessionValidate, 16, 150, 120, 24
-  PUSHBUTTON "Refresh Session", kSessionRefresh, 142, 150, 120, 24
-  PUSHBUTTON "Update From Regions", kSessionSync, 268, 150, 150, 24
-  PUSHBUTTON "Generate From Markers/Regions", kSessionGenerate, 428, 150, 190, 24
-  PUSHBUTTON "Adopt Existing Regions", kSessionAdoptLegacy, 16, 214, 180, 24
-  PUSHBUTTON "Detect Dialogue", kSessionDetectDialogue, 628, 150, 130, 24
-  PUSHBUTTON "Clear Character Cues", kSessionClear, 768, 150, 150, 24
-  PUSHBUTTON "Character Filter", kSessionFilter, 928, 150, 120, 24
-  PUSHBUTTON "Refresh Video Overlay", kOverlayRefresh, 16, 150, 160, 24
-  PUSHBUTTON "Actor", kOverlayActor, 184, 150, 80, 24
-  PUSHBUTTON "Engineer", kOverlayEngineer, 272, 150, 90, 24
-  PUSHBUTTON "Studio", kOverlayStudio, 370, 150, 80, 24
-  PUSHBUTTON "Minimal", kOverlayMinimal, 458, 150, 80, 24
-  CHECKBOX "Enable video overlay", kOverlayEnabled, 16, 190, 180, 20
-  CHECKBOX "Cue ID", kOverlayCueId, 16, 216, 120, 20
-  CHECKBOX "Character", kOverlayCharacter, 144, 216, 120, 20
-  CHECKBOX "Dialogue", kOverlayDialogue, 272, 216, 120, 20
-  CHECKBOX "Status", kOverlayStatus, 400, 216, 100, 20
-  CHECKBOX "Cue Timecode", kOverlayCueTimecode, 16, 242, 130, 20
-  CHECKBOX "Project Timer", kOverlayProjectTimer, 154, 242, 130, 20
-  CHECKBOX "Visual Cue", kOverlayVisualCue, 292, 242, 110, 20
-  CHECKBOX "Direction", kOverlayDirection, 410, 242, 100, 20
-  CHECKBOX "Cue Type", kOverlayCueType, 518, 242, 100, 20
-  CHECKBOX "Streamer", kOverlayStreamer, 626, 242, 100, 20
-  CHECKBOX "Flash", kOverlayFlash, 734, 242, 80, 20
-  CHECKBOX "Metadata", kOverlayMetadata, 822, 242, 100, 20
-  LTEXT "Text Backgrounds", -1, 16, 272, 160, 16
-  CHECKBOX "Cue ID", kOverlayBgCueId, 16, 294, 100, 20
-  CHECKBOX "Character", kOverlayBgCharacter, 124, 294, 110, 20
-  CHECKBOX "Cue Timecode", kOverlayBgCueTimecode, 242, 294, 130, 20
-  CHECKBOX "Project Timer", kOverlayBgProjectTimer, 380, 294, 130, 20
-  CHECKBOX "Dialogue", kOverlayBgDialogue, 518, 294, 100, 20
-  CHECKBOX "Direction", kOverlayBgDirection, 626, 294, 100, 20
-  CHECKBOX "Cue Type", kOverlayBgCueType, 734, 294, 100, 20
-  CHECKBOX "Status", kOverlayBgStatus, 842, 294, 90, 20
-  CHECKBOX "Metadata", kOverlayBgMetadata, 940, 294, 100, 20
-  LTEXT "Text Color", -1, 16, 326, 90, 16
-  PUSHBUTTON "White", kOverlayTextWhite, 112, 322, 80, 24
-  PUSHBUTTON "Yellow", kOverlayTextYellow, 200, 322, 80, 24
-  LTEXT "Metadata Fields (comma separated)", -1, 16, 356, 210, 16
-  EDITTEXT kOverlayMetadataFields, 232, 352, 500, 20, ES_AUTOHSCROLL
-  LTEXT "Preroll (seconds)", -1, 16, 386, 110, 16
-  EDITTEXT kOverlayPreroll, 132, 382, 90, 20, ES_AUTOHSCROLL
-  CHECKBOX "Include pre-roll each loop", kOverlayPrerollEachLoop, 232, 380, 180, 20
-  PUSHBUTTON "Save Overlay Settings", kOverlaySaveSettings, 420, 378, 170, 24
-  PUSHBUTTON "Open Preferences", kPreferencesOpen, 16, 150, 140, 24
-  PUSHBUTTON "Reload Preferences", kPreferencesReload, 164, 150, 150, 24
-  LTEXT "Quick Action 1", -1, 16, 190, 100, 16
-  COMBOBOX kQuickAction1, 122, 186, 220, 100, CBS_DROPDOWNLIST | WS_VSCROLL
-  LTEXT "Quick Action 2", -1, 16, 220, 100, 16
-  COMBOBOX kQuickAction2, 122, 216, 220, 100, CBS_DROPDOWNLIST | WS_VSCROLL
-  LTEXT "Quick Action 3", -1, 16, 250, 100, 16
-  COMBOBOX kQuickAction3, 122, 246, 220, 100, CBS_DROPDOWNLIST | WS_VSCROLL
-  LTEXT "Quick Action 4", -1, 16, 280, 100, 16
-  COMBOBOX kQuickAction4, 122, 276, 220, 100, CBS_DROPDOWNLIST | WS_VSCROLL
-  PUSHBUTTON "Save Quick Actions", kQuickActionSave, 360, 186, 160, 24
-  CHECKBOX "Remember window layout", kPrefRememberLayout, 360, 226, 220, 20
-  CHECKBOX "Show cue preview on hover", kPrefHoverPreview, 360, 252, 220, 20
-  CHECKBOX "Show tooltips", kPrefTooltips, 360, 278, 160, 20
-  CHECKBOX "Wrap cue navigation", kPrefNavigationWrap, 360, 304, 180, 20
-  CHECKBOX "Open Cue Manager docked", kPrefAutoDock, 360, 330, 220, 20
-  PUSHBUTTON "Save UI Preferences", kPrefSave, 360, 362, 160, 24
-  PUSHBUTTON "Import Help", kHelpImport, 16, 150, 120, 24
-  PUSHBUTTON "Cue Help", kHelpCues, 142, 150, 100, 24
-  PUSHBUTTON "Overlay Help", kHelpOverlay, 248, 150, 110, 24
-  PUSHBUTTON "Reports Help", kHelpReports, 364, 150, 110, 24
-  PUSHBUTTON "Quick Actions", kHelpQuickActions, 480, 150, 120, 24
-  LTEXT "Search Help", -1, 16, 190, 90, 16
-  EDITTEXT kHelpSearch, 112, 186, 360, 20, ES_AUTOHSCROLL
-  PUSHBUTTON "Search", kHelpSearchRun, 480, 184, 90, 24
-  PUSHBUTTON "Session Summary", kReportsSummary, 16, 150, 140, 24
-  PUSHBUTTON "Export Cue Sheet CSV", kReportsExport, 164, 150, 160, 24
-  PUSHBUTTON "Export Timing Report", kReportsTiming, 332, 150, 160, 24
-  PUSHBUTTON "Export Session Metadata", kReportsMetadata, 500, 150, 180, 24
-  LTEXT "Search", -1, 16, 42, 48, 14
+  LTEXT "Search", kSearchLabel, 16, 42, 48, 14
   EDITTEXT kSearchFilter, 66, 40, 220, 20, ES_AUTOHSCROLL
   LTEXT "Character", -1, 294, 42, 68, 14
   EDITTEXT kCharacterFilter, 364, 40, 170, 20, ES_AUTOHSCROLL
@@ -1032,30 +1022,4 @@ SWELL_DEFINE_DIALOG_RESOURCE_END2(kDialog)
 #endif
 }
 
-bool show_cue_manager(CueManagerController& controller)
-{
-#ifndef _WIN32
-  g_frame_rate = controller.display_frame_rate();
-  if (g_window && IsWindow(g_window)) {
-    ShowWindow(g_window, SW_SHOW);
-    reaper::activate_docked_window(g_window);
-    SetForegroundWindow(g_window);
-    return true;
-  }
-  g_controller = &controller;
-  g_window = CreateDialogParam(nullptr, MAKEINTRESOURCE(kDialog), nullptr, cue_manager_proc, 0);
-  if (!g_window) {
-    g_controller = nullptr;
-    return false;
-  }
-  ShowWindow(g_window, SW_SHOW);
-  if (reaper::inspect_window_dock_state(g_window).docked())
-    reaper::activate_docked_window(g_window);
-  SetForegroundWindow(g_window);
-  return true;
-#else
-  (void)controller;
-  return false;
-#endif
-}
 } // namespace reaadr::ui

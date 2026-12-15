@@ -17,6 +17,9 @@ namespace reaadr::ui {
 bool handle_cue_manager_key(const MSG& message);
 
 bool show_cue_manager(CueManagerController& controller);
+bool show_preferences(CueManagerController& controller);
+// Close the settings window before the host releases its controller.
+bool request_close_preferences();
 
 // Requests a synchronous close for the persistent native Manager window. Both
 // Win32 and SWELL presentations participate in CueManagerLifecycle, so callers

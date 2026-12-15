@@ -17,6 +17,8 @@
 
 #include "native_runtime.hpp"
 
+#include "reaadr_ui/reaadr_ui.hpp"
+
 #include <reaper_plugin.h>
 #include <reaper_plugin_functions.h>
 
@@ -65,10 +67,10 @@ MarkerCueGenerationCommandResult run_marker_cue_generation_command(ReaProject* p
     command_frame_rate, empty_overlay_selection, command_refresh_overlay,
   };
   OverlayApplicationService overlay_application(
-    repository, overlay_settings, cue_selection, character_filter, overlay_api);
+    repository, overlay_settings, cue_selection, character_filter, project_state, overlay_api);
 
   SessionRenderService renderer(
-    repository, event_log, character_filter, project,
+    repository, event_log, character_filter, overlay_settings, project_state, project,
     native_track_region_api(), native_ruler_lane_api(), native_cue_audio_api(),
     native_transaction_api());
   MarkerCueGenerationApplicationService generator(
@@ -78,7 +80,7 @@ MarkerCueGenerationCommandResult run_marker_cue_generation_command(ReaProject* p
   const auto prepared = generator.preview(generation_options);
   if (!prepared) {
     command.error = prepared.error;
-    ShowMessageBox(command.error.c_str(), "ReaADR Generate Cues", 0);
+    ui::centered_host_message(ShowMessageBox, command.error.c_str(), "ReaADR Generate Cues", 0);
     return command;
   }
   command.cue_count = prepared.cues.size();
@@ -86,7 +88,7 @@ MarkerCueGenerationCommandResult run_marker_cue_generation_command(ReaProject* p
   const core::SessionLoadResult existing = repository.load();
   if (!existing && existing.error != core::SessionLoadError::missing) {
     command.error = core::session_load_error_message(existing);
-    ShowMessageBox(command.error.c_str(), "ReaADR Generate Cues", 0);
+    ui::centered_host_message(ShowMessageBox, command.error.c_str(), "ReaADR Generate Cues", 0);
     return command;
   }
   if (existing && !existing.model.cues.empty()) {
@@ -96,7 +98,7 @@ MarkerCueGenerationCommandResult run_marker_cue_generation_command(ReaProject* p
                 << " cue(s). Generate Cues will replace the canonical cue set "
                    "with " << prepared.cues.size()
                 << " cue(s) collected from project markers/regions.\n\nContinue?";
-    if (ShowMessageBox(replacement.str().c_str(), "ReaADR Generate Cues", 4) != 6) {
+    if (ui::centered_host_message(ShowMessageBox, replacement.str().c_str(), "ReaADR Generate Cues", 4) != 6) {
       command.cancelled = true;
       return command;
     }
@@ -106,7 +108,7 @@ MarkerCueGenerationCommandResult run_marker_cue_generation_command(ReaProject* p
   confirmation << "Generate the full ADR session from " << prepared.cues.size()
                << " marker/region cue(s)?\n\nThis rebuilds ReaADR-owned cue tracks, "
                   "regions, cue audio, character filtering, and video overlays.";
-  if (ShowMessageBox(confirmation.str().c_str(), "ReaADR Generate Cues", 4) != 6) {
+  if (ui::centered_host_message(ShowMessageBox, confirmation.str().c_str(), "ReaADR Generate Cues", 4) != 6) {
     command.cancelled = true;
     return command;
   }
@@ -134,7 +136,7 @@ MarkerCueGenerationCommandResult run_marker_cue_generation_command(ReaProject* p
   const auto generated = generator.render_prepared(std::move(prepared), render_options);
   if (!generated) {
     command.error = generated.error;
-    ShowMessageBox(command.error.c_str(), "ReaADR Generate Cues", 0);
+    ui::centered_host_message(ShowMessageBox, command.error.c_str(), "ReaADR Generate Cues", 0);
     return command;
   }
 
@@ -145,7 +147,7 @@ MarkerCueGenerationCommandResult run_marker_cue_generation_command(ReaProject* p
           << "Cue-audio items created: " << generated.rendered.render.cue_audio.items_created;
   if (!generated.rendered.event_warning.empty())
     summary << "\n\nWarning: " << generated.rendered.event_warning;
-  ShowMessageBox(summary.str().c_str(), "ReaADR Generate Cues (Native)", 0);
+  ui::centered_host_message(ShowMessageBox, summary.str().c_str(), "ReaADR Generate Cues (Native)", 0);
   return command;
 }
 
@@ -163,12 +165,12 @@ MarkerCueGenerationCommandResult run_legacy_project_adoption_command(ReaProject*
   const core::SessionLoadResult existing = repository.load();
   if (existing) {
     command.error = "This project already contains a canonical ReaADR session and does not need legacy adoption.";
-    ShowMessageBox(command.error.c_str(), "ReaADR Adopt Legacy Project", 0);
+    ui::centered_host_message(ShowMessageBox, command.error.c_str(), "ReaADR Adopt Legacy Project", 0);
     return command;
   }
   if (existing.error != core::SessionLoadError::missing) {
     command.error = core::session_load_error_message(existing);
-    ShowMessageBox(command.error.c_str(), "ReaADR Adopt Legacy Project", 0);
+    ui::centered_host_message(ShowMessageBox, command.error.c_str(), "ReaADR Adopt Legacy Project", 0);
     return command;
   }
 
@@ -180,9 +182,9 @@ MarkerCueGenerationCommandResult run_legacy_project_adoption_command(ReaProject*
     command_frame_rate, empty_overlay_selection, command_refresh_overlay,
   };
   OverlayApplicationService overlay_application(
-    repository, overlay_settings, cue_selection, character_filter, overlay_api);
+    repository, overlay_settings, cue_selection, character_filter, project_state, overlay_api);
   SessionRenderService renderer(
-    repository, event_log, character_filter, project,
+    repository, event_log, character_filter, overlay_settings, project_state, project,
     native_track_region_api(), native_ruler_lane_api(), native_cue_audio_api(),
     native_transaction_api());
   MarkerCueGenerationApplicationService generator(
@@ -195,7 +197,7 @@ MarkerCueGenerationCommandResult run_legacy_project_adoption_command(ReaProject*
   const auto prepared = generator.preview(generation_options);
   if (!prepared) {
     command.error = prepared.error;
-    ShowMessageBox(command.error.c_str(), "ReaADR Adopt Legacy Project", 0);
+    ui::centered_host_message(ShowMessageBox, command.error.c_str(), "ReaADR Adopt Legacy Project", 0);
     return command;
   }
   command.cue_count = prepared.cues.size();
@@ -206,7 +208,7 @@ MarkerCueGenerationCommandResult run_legacy_project_adoption_command(ReaProject*
                   "This creates the canonical session model and ReaADR-owned tracks, "
                   "regions, cue audio, filtering, and overlay state. Existing project "
                   "regions are used as the timing source.";
-  if (ShowMessageBox(confirmation.str().c_str(), "ReaADR Adopt Legacy Project", 4) != 6) {
+  if (ui::centered_host_message(ShowMessageBox, confirmation.str().c_str(), "ReaADR Adopt Legacy Project", 4) != 6) {
     command.cancelled = true;
     return command;
   }
@@ -233,7 +235,7 @@ MarkerCueGenerationCommandResult run_legacy_project_adoption_command(ReaProject*
   const auto adopted = generator.render_prepared(std::move(prepared), render_options);
   if (!adopted) {
     command.error = adopted.error;
-    ShowMessageBox(command.error.c_str(), "ReaADR Adopt Legacy Project", 0);
+    ui::centered_host_message(ShowMessageBox, command.error.c_str(), "ReaADR Adopt Legacy Project", 0);
     return command;
   }
 
@@ -244,7 +246,7 @@ MarkerCueGenerationCommandResult run_legacy_project_adoption_command(ReaProject*
           << "Cue-audio items created: " << adopted.rendered.render.cue_audio.items_created;
   if (!adopted.rendered.event_warning.empty())
     summary << "\n\nWarning: " << adopted.rendered.event_warning;
-  ShowMessageBox(summary.str().c_str(), "ReaADR Legacy Project Adopted (Native)", 0);
+  ui::centered_host_message(ShowMessageBox, summary.str().c_str(), "ReaADR Legacy Project Adopted (Native)", 0);
   return command;
 }
 

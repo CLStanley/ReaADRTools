@@ -1,8 +1,10 @@
 #pragma once
 
+#include "model_repository.hpp"
 #include "render_plan.hpp"
 
 #include <cstddef>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -32,6 +34,7 @@ struct CueCleanupPlan {
 struct CueCleanupPlanResult {
   CueCleanupPlan plan;
   std::vector<Fields> remaining_cues;
+  std::set<std::string> completed_character_tokens;
   std::string error;
 
   explicit operator bool() const { return error.empty(); }
@@ -44,5 +47,26 @@ CueCleanupPlanResult build_cue_cleanup_plan(
   const SessionModel& model,
   const ProjectRenderState& existing,
   const std::vector<std::string>& characters);
+
+struct CompletedCharactersLoadResult {
+  std::set<std::string> tokens;
+  std::string error;
+  explicit operator bool() const { return error.empty(); }
+};
+
+// Persists Lua-compatible completion flags independently of the cue records.
+class CharacterCompletionRepository {
+public:
+  explicit CharacterCompletionRepository(ProjectStateStore& store) : store_(store) {}
+
+  static constexpr const char* kKeyPrefix = "character_completed.";
+
+  CompletedCharactersLoadResult load(const std::vector<Fields>& cues) const;
+  // Returns an error and restores previously written flags if the batch fails.
+  std::string mark_completed(const std::set<std::string>& tokens);
+
+private:
+  ProjectStateStore& store_;
+};
 
 } // namespace reaadr::core

@@ -40,7 +40,13 @@ CharacterFilterApplicationResult CharacterFilterApplicationService::apply_tokens
   next.encoded_selection = core::encode_character_filter_tokens(std::move(normalized_tokens));
   next.hide_inactive_regions = hide_regions;
 
-  const auto planned = core::build_character_filter_plan(loaded.model, next, inspected.state);
+  const auto overlay = overlays_.load();
+  if (!overlay) {
+    result.error = overlay.error;
+    return result;
+  }
+  const auto planned = core::build_character_filter_plan(
+    loaded.model, next, inspected.state, overlay.settings.preroll_seconds);
   if (!planned) {
     result.error = planned.error;
     return result;
