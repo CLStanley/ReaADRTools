@@ -120,9 +120,9 @@ $(CUE_INFO_TEST_TARGET): ../tests/cue_info_tests.cpp reaadr_core/cue_info.cpp re
 $(CUE_TAKE_COUNT_TEST_TARGET): ../tests/cue_take_count_adapter_tests.cpp reaadr_reaper/cue_take_count_adapter.cpp reaadr_reaper/cue_take_count_adapter.hpp reaadr_core/session_model.hpp
 	@mkdir -p "$(BUILD_DIR)"
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) ../tests/cue_take_count_adapter_tests.cpp reaadr_reaper/cue_take_count_adapter.cpp -o $@
-$(CUE_DIRECTION_EDIT_TEST_TARGET): ../tests/cue_direction_edit_tests.cpp reaadr_core/cue_manager_model.cpp reaadr_core/domain_utils.cpp reaadr_core/session_model.cpp reaadr_core/model_repository.cpp reaadr_ui/cue_manager_ui_contract.cpp reaadr_core/cue_manager_model.hpp reaadr_core/domain_utils.hpp reaadr_core/session_model.hpp reaadr_core/model_repository.hpp reaadr_ui/cue_manager_ui_contract.hpp
+$(CUE_DIRECTION_EDIT_TEST_TARGET): ../tests/cue_direction_edit_tests.cpp reaadr_core/cue_manager_model.cpp reaadr_core/character_filter.cpp reaadr_core/lane_assignment.cpp reaadr_core/render_plan.cpp reaadr_core/domain_utils.cpp reaadr_core/session_model.cpp reaadr_core/model_repository.cpp reaadr_ui/cue_manager_ui_contract.cpp reaadr_core/cue_manager_model.hpp reaadr_core/domain_utils.hpp reaadr_core/session_model.hpp reaadr_core/model_repository.hpp reaadr_ui/cue_manager_ui_contract.hpp
 	@mkdir -p "$(BUILD_DIR)"
-	$(CXX) $(CPPFLAGS) $(CXXFLAGS) ../tests/cue_direction_edit_tests.cpp reaadr_core/cue_manager_model.cpp reaadr_core/domain_utils.cpp reaadr_core/session_model.cpp reaadr_core/model_repository.cpp reaadr_ui/cue_manager_ui_contract.cpp -o $@
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) ../tests/cue_direction_edit_tests.cpp reaadr_core/cue_manager_model.cpp reaadr_core/character_filter.cpp reaadr_core/lane_assignment.cpp reaadr_core/render_plan.cpp reaadr_core/domain_utils.cpp reaadr_core/session_model.cpp reaadr_core/model_repository.cpp reaadr_ui/cue_manager_ui_contract.cpp -o $@
 $(MANAGER_NAVIGATION_TEST_TARGET): ../tests/manager_navigation_tests.cpp reaadr_ui/manager_navigation.cpp reaadr_ui/manager_navigation.hpp reaadr_core/model_repository.hpp app/manager_window_slot_service.hpp
 	@mkdir -p "$(BUILD_DIR)"
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) ../tests/manager_navigation_tests.cpp reaadr_ui/manager_navigation.cpp -o $@

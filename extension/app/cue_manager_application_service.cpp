@@ -133,7 +133,8 @@ CueManagerApplicationResult CueManagerApplicationService::add(
   return result;
 }
 
-CueManagerApplicationResult CueManagerApplicationService::remove(const std::string& cue_key)
+CueManagerApplicationResult CueManagerApplicationService::remove(
+    const std::string& cue_key, const core::CueManagerViewOptions* view)
 {
   CueManagerApplicationResult result;
   const core::SessionLoadResult loaded = sessions_.load();
@@ -141,7 +142,7 @@ CueManagerApplicationResult CueManagerApplicationService::remove(const std::stri
     result.error = core::session_load_error_message(loaded);
     return result;
   }
-  result.mutation = core::remove_cue_manager_row(loaded.model, cue_key, true);
+  result.mutation = core::remove_cue_manager_row(loaded.model, cue_key, true, view);
   if (!result.mutation) {
     result.error = result.mutation.error;
     return result;

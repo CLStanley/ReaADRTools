@@ -105,6 +105,9 @@ Status and Type use cell-anchored choice menus. Drafts bind to the cue ID and
 session revision so an external revision cannot redirect an edit to a renamed
 or renumbered cue. Row activation navigates after paired selection and overlay
 refresh. Jump and Previous/Next operate on the displayed rows.
+Remove Cue keeps the same visible row after renumbering and reapplying the
+sort and filters. It moves up when the last row is removed and clears the
+Manager and overlay selections when no rows remain visible.
 
 The Manager view applies the persisted recording-pass character and lane filter
 alongside its local search filters. The table, lane picker, region visibility

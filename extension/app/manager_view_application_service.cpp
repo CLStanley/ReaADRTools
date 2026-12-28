@@ -2,11 +2,6 @@
 
 #include "reaadr_core/character_filter.hpp"
 #include "reaadr_core/cue_navigation.hpp"
-#include "reaadr_core/lane_assignment.hpp"
-#include "reaadr_core/render_plan.hpp"
-
-#include <algorithm>
-
 namespace reaadr::reaper {
 
 bool ManagerViewApplicationService::preview_changed() const
@@ -59,23 +54,14 @@ ManagerViewLoadResult ManagerViewApplicationService::load(
   core::CharacterFilterRepository filters(project_state_);
   const auto filter = filters.load();
   if (!filter) { result.error = filter.error; return result; }
+  effective_options.project_filter = filter.state.encoded_selection;
+  effective_options.preroll_seconds = loaded_preferences.preferences.overlay.preroll_seconds;
   result.view = core::build_manager_view_model(
     session.model, loaded_preferences.preferences, effective_options,
     std::to_string(revision.revision), requested_tab);
   result.view.character_filter_selection = filter.state.encoded_selection;
   result.view.hide_inactive_regions = filter.state.hide_inactive_regions;
   result.view.persisted_selection = selection.state.manager_selected_cue_key;
-  if (filter.state.enabled()) {
-    const auto lanes = core::assign_character_lanes(
-      session.model.cues, loaded_preferences.preferences.overlay.preroll_seconds);
-    if (!lanes) { result.error = lanes.error; return result; }
-    auto& rows = result.view.cues.rows;
-    rows.erase(std::remove_if(rows.begin(), rows.end(), [&](const auto& row) {
-      return !core::character_lane_is_active(
-        filter.state, core::render_character_name(session.model.cues[row.model_index]),
-        lanes.lanes[row.model_index]);
-    }), rows.end());
-  }
 #ifdef REAADR_LEGACY_MANAGER_TEST_COMPAT
   core::ManagerWindowLayoutRepository legacy_layout(project_state_);
   const auto loaded_layout = legacy_layout.load(true);

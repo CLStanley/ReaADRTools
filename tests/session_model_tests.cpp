@@ -147,13 +147,14 @@ public:
     return result;
   }
 
-  reaadr::reaper::CueManagerApplicationResult remove(const std::string& cue_key) override
+  reaadr::reaper::CueManagerApplicationResult remove(
+    const std::string& cue_key, const reaadr::core::CueManagerViewOptions* view) override
   {
     reaadr::reaper::CueManagerApplicationResult result;
     reaadr::core::SessionModelRepository repository(store_);
     const auto loaded = repository.load();
     if (!loaded) { result.error = reaadr::core::session_load_error_message(loaded); return result; }
-    result.mutation = reaadr::core::remove_cue_manager_row(loaded.model, cue_key);
+    result.mutation = reaadr::core::remove_cue_manager_row(loaded.model, cue_key, true, view);
     if (!result.mutation) result.error = result.mutation.error;
     else if (!repository.save(result.mutation.model)) result.error = "Could not save the removed cue.";
     return result;
@@ -3426,6 +3427,26 @@ void test_cue_manager_model()
   const auto sorted = reaadr::core::build_cue_manager_view(model, sorted_options);
   check(sorted && sorted.rows.size() == 2 && sorted.rows[0].cue_key == "B1",
         "native cue manager view model supports deterministic header sorting");
+  auto mixed = model;
+  mixed.cues = {
+    {{"id", "2"}, {"character", "Zoe"}, {"start_time", "10"}},
+    {{"id", "B"}, {"character", "zoe"}, {"start_time", "2"}},
+    {{"id", "10"}, {"character", "ZOE"}, {"start_time", "2"}},
+    {{"id", "A"}, {"character", "amy"}, {"start_time", "1"}},
+  };
+  sorted_options.sort_key = "id";
+  sorted_options.sort_ascending = true;
+  const auto ids = reaadr::core::build_cue_manager_view(mixed, sorted_options);
+  check(ids.rows.size() == 4 && ids.rows[0].cue_key == "10" && ids.rows[1].cue_key == "2",
+        "Lua cue IDs sort lexically even when both IDs look numeric");
+  sorted_options.sort_key = "character";
+  sorted_options.sort_ascending = false;
+  sorted_options.selected_cue_key = "B";
+  const auto actors = reaadr::core::build_cue_manager_view(mixed, sorted_options);
+  check(actors.rows.size() == 4 && actors.rows[0].cue_key == "10" && actors.rows[1].selected &&
+          actors.rows[2].cue_key == "2" && actors.rows[3].cue_key == "A" &&
+          adjacent_cue_manager_row(actors, true) == &actors.rows[2],
+        "descending text sort ignores case and keeps ties in ascending time then ID order");
   const auto edited = reaadr::core::edit_cue_manager_row(model,
     {"A1", "Updated", "Updated note", "D", "Recorded", "1.5", "2.5"});
   check(edited && edited.changed && edited.model.cues[0].find("dialogue")->second == "Updated" &&
@@ -3499,6 +3520,16 @@ void test_cue_manager_model()
           removed.model.cues[1].at("source_line") == "2" &&
           removed.model.state.at("last_operation") == "remove_cached_cue",
         "native Cue Manager remove preserves numeric padding, renumbers, and selects the next cue");
+  reaadr::core::CueManagerViewOptions descending;
+  descending.sort_ascending = false;
+  const auto reverse_removed = reaadr::core::remove_cue_manager_row(padded, "002", true, &descending);
+  check(reverse_removed && reverse_removed.selected_cue_key == "001",
+        "removing a middle row retains its displayed position in descending order");
+  descending.query = "003";
+  const auto hidden = reaadr::core::remove_cue_manager_row(padded, "002", true, &descending);
+  const auto empty = reaadr::core::remove_cue_manager_row(padded, "003", true, &descending);
+  check(!hidden && empty && empty.selected_cue_key.empty() && empty.model.cues.size() == 2,
+        "removal rejects hidden targets and clears selection when the last match disappears");
   padded.cues[0]["id"] = "A";
   const auto mixed_removed = reaadr::core::remove_cue_manager_row(padded, "002");
   check(mixed_removed && mixed_removed.model.cues[0].at("id") == "1" &&

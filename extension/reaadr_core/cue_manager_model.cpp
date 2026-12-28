@@ -1,6 +1,9 @@
 #include "cue_manager_model.hpp"
 #include "reaadr_ui/cue_manager_ui_contract.hpp"
 #include "domain_utils.hpp"
+#include "character_filter.hpp"
+#include "lane_assignment.hpp"
+#include "render_plan.hpp"
 #include <utility>
 #include <algorithm>
 #include <cstdlib>
@@ -43,12 +46,26 @@ namespace { std::string dialogue_field(const Fields& cue) {
   if (line != cue.end()) return line->second;
   return field(cue, "dialogue");
 } }
-namespace { bool contains_case_insensitive(const std::string& value, const std::string& query) {
-  if (query.empty()) return true;
-  auto lower = [](std::string text) { for (char& c : text) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a'); return text; };
-  return lower(value).find(lower(query)) != std::string::npos;
-} }
 namespace {
+std::string lower_ascii(std::string text)
+{
+  for (char& c : text)
+    if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+  return text;
+}
+
+bool contains_case_insensitive(const std::string& value, const std::string& query)
+{
+  return query.empty() || lower_ascii(value).find(lower_ascii(query)) != std::string::npos;
+}
+
+double sort_seconds(const std::string& value)
+{
+  char* end = nullptr;
+  const double seconds = std::strtod(value.c_str(), &end);
+  return *end == '\0' && std::isfinite(seconds) ? seconds : 0.0;
+}
+
 double session_frame_rate(const SessionModel& model)
 {
   const auto found = model.timecode.find("frame_rate");
@@ -96,11 +113,20 @@ CueManagerModel build_cue_manager_view(const SessionModel& model,
   result.session_id = model.session_id();
   if (result.session_id.empty()) { result.error = "A canonical session ID is required."; return result; }
   result.selected_cue_key = options.selected_cue_key;
+  const auto filter = parse_character_filter_state(options.project_filter, false);
+  LaneAssignmentResult lanes;
+  if (filter.enabled()) {
+    // Assign lanes before local filtering so hidden cues still occupy their lanes.
+    lanes = assign_character_lanes(model.cues, options.preroll_seconds);
+    if (!lanes) { result.error = lanes.error; return result; }
+  }
   for (std::size_t index = 0; index < model.cues.size(); ++index) {
     const Fields& cue = model.cues[index];
     const std::string key = field(cue, "id");
     const std::string character = field(cue, "character");
     const std::string status = field(cue, "status");
+    if (filter.enabled() && !character_lane_is_active(filter, render_character_name(cue), lanes.lanes[index]))
+      continue;
     if (!options.character.empty() && character != options.character) continue;
     if (!options.status.empty() && status != options.status) continue;
     if (!contains_case_insensitive(key, options.query) &&
@@ -109,7 +135,7 @@ CueManagerModel build_cue_manager_view(const SessionModel& model,
     result.rows.push_back({index, key, character, dialogue_field(cue), cue_type_field(cue),
       status, field(cue, "start_time"), field(cue, "end_time"), key == options.selected_cue_key, notes_field(cue)});
   }
-  const auto value_for = [](const CueManagerRow& row, const std::string& key) {
+  const auto value_for = [](const CueManagerRow& row, const std::string& key) -> const std::string& {
     if (key == "id") return row.cue_key;
     if (key == "character") return row.character;
     if (key == "dialogue" || key == "line") return row.dialogue;
@@ -120,19 +146,21 @@ CueManagerModel build_cue_manager_view(const SessionModel& model,
     return row.start_time;
   };
   const std::string sort_key = is_cue_manager_sort_key(options.sort_key) ? options.sort_key : "start_time";
-  if (!sort_key.empty()) {
-    std::stable_sort(result.rows.begin(), result.rows.end(), [&](const CueManagerRow& left, const CueManagerRow& right) {
-      const std::string a = value_for(left, sort_key);
-      const std::string b = value_for(right, sort_key);
-      char* end_a = nullptr; char* end_b = nullptr;
-      const double number_a = std::strtod(a.c_str(), &end_a);
-      const double number_b = std::strtod(b.c_str(), &end_b);
-      const bool numeric = end_a && end_b && *end_a == '\0' && *end_b == '\0';
-      const bool less = numeric ? number_a < number_b : a < b;
-      const bool greater = numeric ? number_a > number_b : a > b;
-      return options.sort_ascending ? less : greater;
-    });
-  }
+  // Lua treats even numeric-looking IDs as text. Only the primary order reverses.
+  const bool timing = sort_key == "start_time" || sort_key == "end_time";
+  std::stable_sort(result.rows.begin(), result.rows.end(), [&](const CueManagerRow& left, const CueManagerRow& right) {
+    const auto& a = value_for(left, sort_key);
+    const auto& b = value_for(right, sort_key);
+    if (timing) {
+      const double x = sort_seconds(a), y = sort_seconds(b);
+      if (x != y) return options.sort_ascending ? x < y : x > y;
+    } else {
+      const int order = lower_ascii(a).compare(lower_ascii(b));
+      if (order != 0) return options.sort_ascending ? order < 0 : order > 0;
+    }
+    const double x = sort_seconds(left.start_time), y = sort_seconds(right.start_time);
+    return x == y ? left.cue_key < right.cue_key : x < y;
+  });
   return result;
 }
 
@@ -326,7 +354,8 @@ CueManagerMutationResult add_cue_manager_row(const SessionModel& model,
 
 CueManagerMutationResult remove_cue_manager_row(const SessionModel& model,
                                                  const std::string& cue_key,
-                                                 bool renumber)
+                                                 bool renumber,
+                                                 const CueManagerViewOptions* view)
 {
   CueManagerMutationResult result;
   result.model = model;
@@ -376,7 +405,23 @@ CueManagerMutationResult remove_cue_manager_row(const SessionModel& model,
       result.model.cues[index]["source_line"] = std::to_string(index + 1);
     }
   }
-  if (!result.model.cues.empty()) {
+  if (view) {
+    // Preserve the displayed position, even when renumbering changes the sort,
+    // search matches, or the lanes occupied by the remaining cues.
+    const auto before = build_cue_manager_view(model, *view);
+    if (!before) { result.error = before.error; return result; }
+    const auto row = std::find_if(before.rows.begin(), before.rows.end(),
+      [&](const auto& item) { return item.cue_key == cue_key; });
+    if (row == before.rows.end()) {
+      result.error = "The cue is no longer visible. Refresh the Cue Manager before removing it.";
+      return result;
+    }
+    const auto after = build_cue_manager_view(result.model, *view);
+    if (!after) { result.error = after.error; return result; }
+    const auto index = static_cast<std::size_t>(row - before.rows.begin());
+    if (!after.rows.empty())
+      result.selected_cue_key = after.rows[std::min(index, after.rows.size() - 1)].cue_key;
+  } else if (!result.model.cues.empty()) {
     const std::size_t next = std::min(selected, result.model.cues.size() - 1);
     result.selected_cue_key = field(result.model.cues[next], "id");
   }

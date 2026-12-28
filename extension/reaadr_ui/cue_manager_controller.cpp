@@ -539,7 +539,11 @@ bool CueManagerController::remove_selected(std::string& error)
 {
   if (!view_.canonical()) { error = kCanonicalSessionRequired; return false; }
   if (selected_key_.empty()) { error = "Select a cue before removing it."; return false; }
-  const auto result = mutations_.remove(selected_key_); if (!result) { error = result.error; return false; }
+  auto options = options_;
+  options.project_filter = view_.character_filter_selection;
+  options.preroll_seconds = view_.preferences.overlay.preroll_seconds;
+  const auto result = mutations_.remove(selected_key_, &options);
+  if (!result) { error = result.error; return false; }
   selected_key_ = result.mutation.selected_cue_key; return reload();
 }
 

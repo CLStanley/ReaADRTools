@@ -38,7 +38,8 @@ public:
     const core::CueManagerEditOptions& options) = 0;
   virtual CueManagerApplicationResult add(
     const core::CueManagerAddOptions& options) = 0;
-  virtual CueManagerApplicationResult remove(const std::string& cue_key) = 0;
+  virtual CueManagerApplicationResult remove(
+    const std::string& cue_key, const core::CueManagerViewOptions* view = nullptr) = 0;
 };
 
 struct CueManagerApplicationApi {
@@ -71,7 +72,8 @@ public:
     const core::CueManagerEditOptions& options) override;
   CueManagerApplicationResult add(
     const core::CueManagerAddOptions& options) override;
-  CueManagerApplicationResult remove(const std::string& cue_key) override;
+  CueManagerApplicationResult remove(
+    const std::string& cue_key, const core::CueManagerViewOptions* view = nullptr) override;
 
 private:
   bool synchronize(const std::vector<core::Fields>& cues,

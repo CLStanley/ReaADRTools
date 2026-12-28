@@ -37,6 +37,8 @@ struct CueManagerViewOptions {
   std::string selected_cue_key;
   std::string sort_key = "start_time";
   bool sort_ascending = true;
+  std::string project_filter = {};
+  double preroll_seconds = 3.0;
 };
 struct CueManagerEditOptions {
   std::string cue_key;
@@ -100,7 +102,8 @@ CueManagerMutationResult add_cue_manager_row(const SessionModel& model,
                                               const CueManagerAddOptions& options);
 CueManagerMutationResult remove_cue_manager_row(const SessionModel& model,
                                                  const std::string& cue_key,
-                                                 bool renumber = true);
+                                                 bool renumber = true,
+                                                 const CueManagerViewOptions* view = nullptr);
 struct CueManagerCommitOptions {
   CueManagerEditOptions edit;
   std::string snapshot_label = "Edit Cue";
