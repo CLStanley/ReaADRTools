@@ -36,6 +36,8 @@ Until all seven gates pass, substantive Lua implementations remain the specifica
 
 ## Current matrix
 
+**Linux REAPER 7.86 smoke test campaign (commits `72f4256`, `8cf4701`, `122355c`, `4d0b5c6`):** 31/31 checks pass across four isolated smoke tests validating region timing synchronization (13/13), character filter persistence (7/7), clear character cues persistence (7/7), and command availability (4/4). The command availability test validates all 20 native workflow commands can be invoked, providing baseline coverage for workflows requiring interactive `GetUserInputs` dialogs that are difficult to automate in headless runs. Full end-to-end workflow verification (including dialog interaction) remains open for Windows/macOS and for workflows requiring manual validation.
+
 | Lua reference | Current native state | Remaining parity gate(s) |
 | --- | --- | --- |
 | `ReaADR_App.lua` | Lua reference / no active host ownership | Repository reference search found no active script/host consumer of the application framework. Native Manager/application services own the public session, overlay, recording, import and quick-action surfaces. Retain temporarily as behavioral/help reference while its embedded help/preferences contracts are checked against native surfaces; it is not a runtime migration dependency. |
