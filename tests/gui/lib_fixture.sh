@@ -78,6 +78,7 @@ fixture_start_approver() {
       } >> "$approver_log" 2>/dev/null || true
       for title in "ReaADR Generate Cues" "ReaADR Region Timing" \
                    "ReaADR Session Model" "ReaADR Cue Cleanup" \
+                   "ReaADR: Character Filter" \
                    "Error opening devices" \
                    "REAPER v[0-9.]* - EVALUATION LICENSE" "About REAPER"; do
         for wid in $("$XDOT" search --name "$title" 2>/dev/null || true); do
